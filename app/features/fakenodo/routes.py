@@ -63,9 +63,7 @@ def new_version(dep_id):
     # Provide links.latest_draft so zenodo/services.py can extract the new id
     response_body = dict(new_dep)
     response_body["links"] = {
-        "latest_draft": (
-            f"{request.host_url.rstrip('/')}/fakenodo/api/deposit/depositions/{new_dep['id']}"
-        )
+        "latest_draft": (f"{request.host_url.rstrip('/')}/fakenodo/api/deposit/depositions/{new_dep['id']}")
     }
     return jsonify(response_body), 201
 
