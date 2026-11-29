@@ -74,10 +74,34 @@ def test_get_zenodo_url_is_none_without_a_deposition_id():
     assert DataSet.get_zenodo_url(dataset) is None
 
 
-def test_get_zenodo_url_points_at_the_deposition_record():
+def test_get_zenodo_url_points_at_the_deposition_record(monkeypatch):
+    monkeypatch.delenv("ZENODO_API_URL", raising=False)
+    monkeypatch.delenv("FLASK_ENV", raising=False)
     dataset = SimpleNamespace(ds_meta_data=SimpleNamespace(deposition_id=42, dataset_doi="10.1234/dataset1"))
 
-    assert DataSet.get_zenodo_url(dataset) == "https://zenodo.org/record/42"
+    assert DataSet.get_zenodo_url(dataset) == "https://sandbox.zenodo.org/records/42"
+
+
+def test_get_zenodo_url_uses_production_zenodo_when_flask_env_is_production(monkeypatch):
+    monkeypatch.delenv("ZENODO_API_URL", raising=False)
+    monkeypatch.setenv("FLASK_ENV", "production")
+    dataset = SimpleNamespace(ds_meta_data=SimpleNamespace(deposition_id=42, dataset_doi="10.1234/dataset1"))
+
+    assert DataSet.get_zenodo_url(dataset) == "https://zenodo.org/records/42"
+
+
+def test_get_zenodo_url_uses_fakenodo_from_zenodo_api_url(monkeypatch):
+    monkeypatch.setenv("ZENODO_API_URL", "http://localhost:5000/fakenodo/api/deposit/depositions")
+    dataset = SimpleNamespace(ds_meta_data=SimpleNamespace(deposition_id=42, dataset_doi="10.1234/dataset1"))
+
+    assert DataSet.get_zenodo_url(dataset) == "http://localhost:5000/fakenodo/records/42"
+
+
+def test_get_zenodo_url_strips_trailing_slash_from_zenodo_api_url(monkeypatch):
+    monkeypatch.setenv("ZENODO_API_URL", "http://localhost:5000/fakenodo/api/deposit/depositions/")
+    dataset = SimpleNamespace(ds_meta_data=SimpleNamespace(deposition_id=42, dataset_doi="10.1234/dataset1"))
+
+    assert DataSet.get_zenodo_url(dataset) == "http://localhost:5000/fakenodo/records/42"
 
 
 def test_files_and_sizes_are_aggregated_across_feature_models():

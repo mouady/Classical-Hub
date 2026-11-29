@@ -143,6 +143,34 @@ def test_doi_landing_page_404s_for_an_unknown_doi(test_client):
     assert test_client.get("/doi/10.1234/does-not-exist/").status_code == 404
 
 
+def test_doi_landing_page_renders_fakenodo_record_link_from_zenodo_api_url(test_client, monkeypatch):
+    monkeypatch.setenv("ZENODO_API_URL", "http://localhost:5000/fakenodo/api/deposit/depositions")
+    user_id = _signup(test_client)
+    with test_client.application.app_context():
+        _make_dataset(user_id, title="Fakenodo dataset", doi="10.1234/fakenodo")
+
+    response = test_client.get("/doi/10.1234/fakenodo/")
+    body = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "http://localhost:5000/fakenodo/records/7" in body
+    assert "zenodo.org/records/" not in body
+
+
+def test_doi_landing_page_renders_sandbox_record_link_when_zenodo_api_url_unset(test_client, monkeypatch):
+    monkeypatch.delenv("ZENODO_API_URL", raising=False)
+    monkeypatch.setenv("FLASK_ENV", "development")
+    user_id = _signup(test_client)
+    with test_client.application.app_context():
+        _make_dataset(user_id, title="Sandbox dataset", doi="10.1234/sandbox")
+
+    response = test_client.get("/doi/10.1234/sandbox/")
+    body = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "https://sandbox.zenodo.org/records/7" in body
+
+
 def test_upload_dataset_rejects_a_form_that_fails_validation(test_client):
     _signup(test_client)
 

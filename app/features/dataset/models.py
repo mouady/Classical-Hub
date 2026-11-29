@@ -1,3 +1,4 @@
+import os
 from datetime import datetime
 from enum import Enum
 
@@ -88,9 +89,22 @@ class DataSet(db.Model):
         return self.ds_meta_data.publication_type.name.replace("_", " ").title()
 
     def get_zenodo_url(self):
-        if self.ds_meta_data.dataset_doi and self.ds_meta_data.deposition_id:
-            return f"https://zenodo.org/record/{self.ds_meta_data.deposition_id}"
-        return None
+        if not (self.ds_meta_data.dataset_doi and self.ds_meta_data.deposition_id):
+            return None
+
+        api_url = os.getenv("ZENODO_API_URL")
+        if not api_url:
+            flask_env = os.getenv("FLASK_ENV", "development")
+            if flask_env == "production":
+                api_url = "https://zenodo.org/api/deposit/depositions"
+            else:
+                api_url = "https://sandbox.zenodo.org/api/deposit/depositions"
+
+        base_url = api_url.rstrip("/")
+        if base_url.endswith("/api/deposit/depositions"):
+            base_url = base_url[: -len("/api/deposit/depositions")]
+
+        return f"{base_url}/records/{self.ds_meta_data.deposition_id}"
 
     def get_files_count(self):
         return sum(len(fm.files) for fm in self.feature_models)
