@@ -50,3 +50,16 @@ El equipo descartó otros formatos por estos motivos:
 - **MIDI**. Es binario, describe la interpretación y no la notación, y apenas tiene metadatos.
 - **ABC**. Está orientado a música folk y se queda corto para obras orquestales.
 - **MEI**. Es más complejo y tiene menos herramientas disponibles.
+
+## [30/11/2026]
+
+### Implementación de Fakenodo como *feature* de desarrollo
+
+El equipo ha optado por implementar **Fakenodo como una *feature* de desarrollo** (`app/features/fakenodo`), registrada en `features_dev` dentro de `[tool.splent]` en `pyproject.toml`.
+
+**Justificación:**
+
+- **Activación selectiva por entorno:** Al declararse en `features_dev` en `pyproject.toml`, `splent_framework` carga el *blueprint* `/fakenodo` únicamente en desarrollo y pruebas, manteniendo el entorno de producción (`features_prod`) libre de rutas de simulación sin necesidad de configuraciones adicionales.
+- **Menor complejidad operativa y de infraestructura:** Evita añadir, construir y mantener un servicio adicional en `docker/docker-compose.dev.yml`, reduciendo el consumo de recursos en local y simplificando la configuración en el flujo de integración continua (CI).
+- **Coherencia con la arquitectura modular y *testing*:** Sigue el patrón estándar del proyecto basado en `splent_framework` y `rosemary`, lo que permite que sus rutas, servicios y pruebas (`app/features/fakenodo/tests`) se descubran y ejecuten directamente junto al resto de la suite en `pytest` (`testpaths = ["app/features", "tests"]`).
+- **Desacoplamiento mediante HTTP:** Aunque se ejecute en el mismo proceso Flask, la interacción se realiza vía REST apuntando `ZENODO_API_URL` al prefijo `/fakenodo/api/deposit/depositions`, por lo que el módulo `zenodo` sigue ejercitando peticiones HTTP reales sin acoplarse a la implementación del *mock*.
