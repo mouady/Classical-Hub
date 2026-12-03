@@ -125,3 +125,109 @@ def test_download_record_lookup_distinguishes_anonymous_records(test_app, clean_
         # Deleting a record with a non-maximal id lowers the total: it is a real row count, not MAX(id).
         assert repo.delete(owned.id) is True
         assert repo.total_hubfile_downloads() == 1
+
+
+def test_hubfile_persists_without_provenance_by_default(test_app, clean_database):
+    with test_app.app_context():
+        _, _, hubfile = _make_hubfile(email="plain@example.com")
+
+        stored = HubfileRepository().get_by_id(hubfile.id)
+        assert stored is not None
+        assert stored.source_dataset_id is None
+        assert stored.source_doi is None
+        assert stored.source_dataset is None
+
+
+def test_hubfile_persists_source_provenance_and_keeps_owning_dataset_distinct(test_app, clean_database):
+    with test_app.app_context():
+        source_owner, source_dataset, _ = _make_hubfile(email="source@example.com", name="original.uvl")
+
+        curator = User(email="curator@example.com", password="curatorpass")
+        db.session.add(curator)
+        db.session.flush()
+
+        curated_meta = DSMetaData(
+            title="Curated dataset",
+            description="Contains a file derived from another dataset",
+            publication_type=PublicationType.OTHER,
+        )
+        db.session.add(curated_meta)
+        db.session.flush()
+
+        curated_dataset = DataSet(user_id=curator.id, ds_meta_data_id=curated_meta.id)
+        db.session.add(curated_dataset)
+        db.session.flush()
+
+        curated_fm = FeatureModel(data_set_id=curated_dataset.id)
+        db.session.add(curated_fm)
+        db.session.flush()
+
+        curated_file = Hubfile(
+            name="original.uvl",
+            checksum="checksum-curated",
+            size=512,
+            feature_model_id=curated_fm.id,
+            source_dataset_id=source_dataset.id,
+            source_doi="10.1234/source-doi",
+        )
+        db.session.add(curated_file)
+        db.session.commit()
+
+        repo = HubfileRepository()
+        stored = repo.get_by_id(curated_file.id)
+        assert stored.source_dataset_id == source_dataset.id
+        assert stored.source_doi == "10.1234/source-doi"
+        assert stored.source_dataset.id == source_dataset.id
+        assert [f.id for f in source_dataset.derived_files] == [curated_file.id]
+
+        # Ownership lookups must still resolve the curated dataset and curator, not the source dataset.
+        assert repo.get_dataset_by_hubfile(stored).id == curated_dataset.id
+        assert repo.get_owner_user_by_hubfile(stored).id == curator.id
+        assert repo.get_owner_user_by_hubfile(stored).id != source_owner.id
+
+
+def test_deleting_source_dataset_nulls_source_dataset_id_and_preserves_source_doi(test_app, clean_database):
+    with test_app.app_context():
+        _, source_dataset, _ = _make_hubfile(email="source@example.com", name="original.uvl")
+
+        curator = User(email="curator@example.com", password="curatorpass")
+        db.session.add(curator)
+        db.session.flush()
+
+        curated_meta = DSMetaData(
+            title="Curated dataset",
+            description="Persists provenance DOI after source removal",
+            publication_type=PublicationType.OTHER,
+        )
+        db.session.add(curated_meta)
+        db.session.flush()
+
+        curated_dataset = DataSet(user_id=curator.id, ds_meta_data_id=curated_meta.id)
+        db.session.add(curated_dataset)
+        db.session.flush()
+
+        curated_fm = FeatureModel(data_set_id=curated_dataset.id)
+        db.session.add(curated_fm)
+        db.session.flush()
+
+        curated_file = Hubfile(
+            name="original.uvl",
+            checksum="checksum-curated",
+            size=512,
+            feature_model_id=curated_fm.id,
+            source_dataset_id=source_dataset.id,
+            source_doi="10.1234/source-doi",
+        )
+        db.session.add(curated_file)
+        db.session.commit()
+
+        curated_file_id = curated_file.id
+        db.session.delete(source_dataset)
+        db.session.commit()
+        db.session.expire_all()
+
+        stored = HubfileRepository().get_by_id(curated_file_id)
+        assert stored is not None
+        assert stored.source_dataset_id is None
+        assert stored.source_dataset is None
+        assert stored.source_doi == "10.1234/source-doi"
