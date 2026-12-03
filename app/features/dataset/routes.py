@@ -3,12 +3,14 @@ import uuid
 
 from flask import (
     abort,
+    has_request_context,
     jsonify,
     make_response,
     redirect,
     render_template,
     request,
     send_from_directory,
+    session,
     url_for,
 )
 from flask_login import current_user, login_required
@@ -22,6 +24,7 @@ from app.features.dataset.services import (
     DSDownloadRecordService,
     DSMetaDataService,
     DSViewRecordService,
+    ModelSelectionService,
 )
 
 logger = logging.getLogger(__name__)
@@ -31,6 +34,14 @@ dataset_service = DataSetService()
 dsmetadata_service = DSMetaDataService()
 doi_mapping_service = DOIMappingService()
 ds_view_record_service = DSViewRecordService()
+model_selection_service = ModelSelectionService()
+
+
+@dataset_bp.app_context_processor
+def inject_model_selection():
+    if not has_request_context():
+        return {"selected_model_ids": [], "selected_models_count": 0}
+    return model_selection_service.get_selection_summary(session)
 
 
 @dataset_bp.route("/dataset/upload", methods=["GET"])
@@ -138,3 +149,17 @@ def get_unsynchronized_dataset(dataset_id):
         abort(404)
 
     return render_template("dataset/view_dataset.html", dataset=dataset)
+
+
+@dataset_bp.route("/dataset/selection/toggle/<int:hubfile_id>", methods=["POST"])
+def toggle_model_selection(hubfile_id):
+    result = model_selection_service.toggle_model(hubfile_id, session)
+    payload = {k: v for k, v in result.items() if k != "code"}
+    return jsonify(payload), result["code"]
+
+
+@dataset_bp.route("/dataset/selection/clear", methods=["POST"])
+def clear_model_selection():
+    result = model_selection_service.clear_selection(session)
+    payload = {k: v for k, v in result.items() if k != "code"}
+    return jsonify(payload), result["code"]

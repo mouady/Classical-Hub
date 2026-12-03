@@ -28,6 +28,8 @@ from app.features.hubfile.repositories import (
 
 logger = logging.getLogger(__name__)
 
+SELECTED_MODELS_SESSION_KEY = "selected_hubfile_ids"
+
 
 def calculate_checksum_and_size(file_path):
     file_size = os.path.getsize(file_path)
@@ -360,3 +362,105 @@ class SizeService:
             return f"{round(size / (1024 ** 2), 2)} MB"
         else:
             return f"{round(size / (1024 ** 3), 2)} GB"
+
+
+class ModelSelectionService:
+    """Manage lightweight per-session selection of published hubfile models."""
+
+    def __init__(self, hubfile_repository: Optional[HubfileRepository] = None):
+        self.hubfile_repository = hubfile_repository or HubfileRepository()
+
+    def get_selected_ids(self, session_store) -> list[int]:
+        """Return deduplicated integer model IDs stored in session without mutating it."""
+        raw = session_store.get(SELECTED_MODELS_SESSION_KEY, [])
+        if not isinstance(raw, (list, tuple, set)):
+            return []
+
+        selected_ids: list[int] = []
+        seen: set[int] = set()
+        for item in raw:
+            if isinstance(item, bool):
+                continue
+            if isinstance(item, int):
+                hubfile_id = item
+            elif isinstance(item, str):
+                try:
+                    hubfile_id = int(item)
+                except ValueError:
+                    continue
+            else:
+                continue
+
+            if hubfile_id not in seen:
+                seen.add(hubfile_id)
+                selected_ids.append(hubfile_id)
+
+        return selected_ids
+
+    def get_selection_summary(self, session_store) -> dict:
+        """Build template context variables for the current model selection."""
+        selected_ids = self.get_selected_ids(session_store)
+        return {
+            "selected_model_ids": selected_ids,
+            "selected_models_count": len(selected_ids),
+        }
+
+    def is_published_hubfile(self, hubfile) -> bool:
+        """Check whether a hubfile belongs to a published dataset (non-empty DOI)."""
+        dataset = self.hubfile_repository.get_dataset_by_hubfile(hubfile)
+        return bool(dataset and dataset.ds_meta_data and (dataset.ds_meta_data.dataset_doi or "").strip())
+
+    def toggle_model(self, hubfile_id: int, session_store) -> dict:
+        """Toggle a published hubfile ID in session; reject missing or unpublished models."""
+        hubfile = self.hubfile_repository.get_by_id(hubfile_id)
+        if hubfile is None:
+            current_ids = self.get_selected_ids(session_store)
+            return {
+                "status": "error",
+                "code": 404,
+                "message": "Model not found",
+                "hubfile_id": hubfile_id,
+                "selected": False,
+                "selected_ids": current_ids,
+                "count": len(current_ids),
+            }
+
+        if not self.is_published_hubfile(hubfile):
+            current_ids = self.get_selected_ids(session_store)
+            return {
+                "status": "error",
+                "code": 400,
+                "message": "Only models from published datasets can be selected",
+                "hubfile_id": hubfile_id,
+                "selected": False,
+                "selected_ids": current_ids,
+                "count": len(current_ids),
+            }
+
+        selected_ids = self.get_selected_ids(session_store)
+        if hubfile_id in selected_ids:
+            selected_ids = [item for item in selected_ids if item != hubfile_id]
+            selected = False
+        else:
+            selected_ids.append(hubfile_id)
+            selected = True
+
+        session_store[SELECTED_MODELS_SESSION_KEY] = selected_ids
+        if hasattr(session_store, "modified"):
+            session_store.modified = True
+
+        return {
+            "status": "ok",
+            "code": 200,
+            "hubfile_id": hubfile_id,
+            "selected": selected,
+            "selected_ids": selected_ids,
+            "count": len(selected_ids),
+        }
+
+    def clear_selection(self, session_store) -> dict:
+        """Clear all selected model IDs from the session."""
+        session_store.pop(SELECTED_MODELS_SESSION_KEY, None)
+        if hasattr(session_store, "modified"):
+            session_store.modified = True
+        return {"status": "ok", "code": 200, "selected_ids": [], "count": 0}

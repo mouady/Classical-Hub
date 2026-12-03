@@ -14,7 +14,12 @@ from app.features.dataset import dataset_types as dataset_types_module
 from app.features.dataset.dataset_types import DatasetType, dataset_types, get_dataset_type, register_dataset_type
 from app.features.dataset.forms import DataSetForm
 from app.features.dataset.models import DataSet, PublicationType
-from app.features.dataset.services import SizeService, calculate_checksum_and_size
+from app.features.dataset.services import (
+    SELECTED_MODELS_SESSION_KEY,
+    ModelSelectionService,
+    SizeService,
+    calculate_checksum_and_size,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -129,3 +134,139 @@ def test_registered_dataset_types_can_be_looked_up_by_name(monkeypatch):
     assert get_dataset_type("fake") is fake
     assert get_dataset_type("missing") is None
     assert dataset_types() == [fake]
+
+
+class _FakeHubfileRepository:
+    def __init__(self, entries):
+        self._entries = entries
+
+    def get_by_id(self, hubfile_id: int):
+        entry = self._entries.get(hubfile_id)
+        return entry[0] if entry else None
+
+    def get_dataset_by_hubfile(self, hubfile):
+        entry = self._entries.get(hubfile.id)
+        return entry[1] if entry else None
+
+
+def _make_stub_entry(hubfile_id: int, doi):
+    hubfile = SimpleNamespace(id=hubfile_id)
+    dataset = SimpleNamespace(ds_meta_data=SimpleNamespace(dataset_doi=doi))
+    return (hubfile, dataset)
+
+
+def test_model_selection_adds_published_model_without_duplicates():
+    repo = _FakeHubfileRepository(
+        {
+            10: _make_stub_entry(10, "10.1234/ds1"),
+            20: _make_stub_entry(20, "10.1234/ds2"),
+        }
+    )
+    service = ModelSelectionService(hubfile_repository=repo)
+    session_store = {}
+
+    first = service.toggle_model(10, session_store)
+    second = service.toggle_model(20, session_store)
+
+    assert first == {
+        "status": "ok",
+        "code": 200,
+        "hubfile_id": 10,
+        "selected": True,
+        "selected_ids": [10],
+        "count": 1,
+    }
+    assert second == {
+        "status": "ok",
+        "code": 200,
+        "hubfile_id": 20,
+        "selected": True,
+        "selected_ids": [10, 20],
+        "count": 2,
+    }
+    assert session_store[SELECTED_MODELS_SESSION_KEY] == [10, 20]
+
+
+def test_model_selection_toggles_existing_model_off_and_decrements_count():
+    repo = _FakeHubfileRepository(
+        {
+            10: _make_stub_entry(10, "10.1234/ds1"),
+            20: _make_stub_entry(20, "10.1234/ds2"),
+        }
+    )
+    service = ModelSelectionService(hubfile_repository=repo)
+    session_store = {SELECTED_MODELS_SESSION_KEY: [10, 20]}
+
+    removed_first = service.toggle_model(10, session_store)
+    assert removed_first["status"] == "ok"
+    assert removed_first["selected"] is False
+    assert removed_first["selected_ids"] == [20]
+    assert removed_first["count"] == 1
+
+    removed_second = service.toggle_model(20, session_store)
+    assert removed_second["status"] == "ok"
+    assert removed_second["selected"] is False
+    assert removed_second["selected_ids"] == []
+    assert removed_second["count"] == 0
+
+
+def test_model_selection_deduplicates_and_normalizes_session_ids_without_mutating():
+    service = ModelSelectionService(hubfile_repository=_FakeHubfileRepository({}))
+    session_store = {SELECTED_MODELS_SESSION_KEY: [5, "5", True, "bad", 3.14, 9, 5, "9"]}
+
+    summary = service.get_selection_summary(session_store)
+
+    assert summary == {"selected_model_ids": [5, 9], "selected_models_count": 2}
+    assert session_store[SELECTED_MODELS_SESSION_KEY] == [5, "5", True, "bad", 3.14, 9, 5, "9"]
+    assert service.get_selected_ids({SELECTED_MODELS_SESSION_KEY: "corrupt"}) == []
+
+
+def test_model_selection_rejects_missing_hubfile_without_modifying_session():
+    service = ModelSelectionService(hubfile_repository=_FakeHubfileRepository({}))
+    empty_session = {}
+
+    result_empty = service.toggle_model(999, empty_session)
+
+    assert result_empty["status"] == "error"
+    assert result_empty["code"] == 404
+    assert result_empty["selected"] is False
+    assert result_empty["count"] == 0
+    assert empty_session == {}
+
+    populated_session = {SELECTED_MODELS_SESSION_KEY: [10]}
+    result_populated = service.toggle_model(999, populated_session)
+
+    assert result_populated["code"] == 404
+    assert result_populated["selected_ids"] == [10]
+    assert result_populated["count"] == 1
+    assert populated_session == {SELECTED_MODELS_SESSION_KEY: [10]}
+
+
+@pytest.mark.parametrize("doi", [None, "", "   "])
+def test_model_selection_rejects_unpublished_dataset_without_modifying_session(doi):
+    repo = _FakeHubfileRepository({15: _make_stub_entry(15, doi)})
+    service = ModelSelectionService(hubfile_repository=repo)
+    session_store = {SELECTED_MODELS_SESSION_KEY: [10]}
+
+    result = service.toggle_model(15, session_store)
+
+    assert result["status"] == "error"
+    assert result["code"] == 400
+    assert result["selected"] is False
+    assert result["selected_ids"] == [10]
+    assert result["count"] == 1
+    assert session_store == {SELECTED_MODELS_SESSION_KEY: [10]}
+
+
+def test_model_selection_clear_empties_session_and_resets_summary():
+    service = ModelSelectionService(hubfile_repository=_FakeHubfileRepository({}))
+    session_store = {SELECTED_MODELS_SESSION_KEY: [1, 2, 3]}
+
+    cleared = service.clear_selection(session_store)
+
+    assert cleared == {"status": "ok", "code": 200, "selected_ids": [], "count": 0}
+    assert SELECTED_MODELS_SESSION_KEY not in session_store
+    assert service.get_selection_summary(session_store) == {
+        "selected_model_ids": [],
+        "selected_models_count": 0,
+    }

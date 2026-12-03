@@ -8,10 +8,12 @@ import io
 from datetime import datetime, timezone
 
 import pytest
+from flask import template_rendered
 
 from app.features.auth.repositories import UserRepository
 from app.features.dataset.models import PublicationType
 from app.features.dataset.repositories import DataSetRepository, DOIMappingRepository, DSMetaDataRepository
+from app.features.dataset.services import SELECTED_MODELS_SESSION_KEY
 from app.features.featuremodel.repositories import FeatureModelRepository, FMMetaDataRepository
 from app.features.hubfile.repositories import HubfileRepository
 
@@ -256,3 +258,141 @@ def test_api_returns_a_single_dataset_or_404(test_client):
     missing = test_client.get(f"/api/v1/datasets/{dataset_id + 999}")
     assert missing.status_code == 404
     assert missing.get_json()["message"] == "DataSet not found"
+
+
+def test_model_selection_toggle_adds_published_models_without_duplicates(test_client):
+    with test_client.application.app_context():
+        owner = UserRepository().create(email="selector@example.com", password="pass")
+        ds1 = _make_dataset(owner.id, title="Published 1", doi="10.1234/pub-1")
+        ds2 = _make_dataset(owner.id, title="Published 2", doi="10.1234/pub-2")
+        file1_id = _attach_file(ds1, name="model1.uvl").id
+        file2_id = _attach_file(ds2, name="model2.uvl").id
+
+    # Seed duplicate raw entries in session to also confirm deduplication on toggle.
+    with test_client.session_transaction() as sess:
+        sess[SELECTED_MODELS_SESSION_KEY] = [file1_id, file1_id]
+
+    res_second = test_client.post(f"/dataset/selection/toggle/{file2_id}")
+    payload_second = res_second.get_json()
+    assert res_second.status_code == 200
+    assert payload_second == {
+        "status": "ok",
+        "hubfile_id": file2_id,
+        "selected": True,
+        "selected_ids": [file1_id, file2_id],
+        "count": 2,
+    }
+
+    with test_client.session_transaction() as sess:
+        assert sess[SELECTED_MODELS_SESSION_KEY] == [file1_id, file2_id]
+
+
+def test_model_selection_toggle_removes_already_selected_model(test_client):
+    with test_client.application.app_context():
+        owner = UserRepository().create(email="toggler@example.com", password="pass")
+        ds1 = _make_dataset(owner.id, title="Published 1", doi="10.1234/pub-1")
+        ds2 = _make_dataset(owner.id, title="Published 2", doi="10.1234/pub-2")
+        file1_id = _attach_file(ds1, name="model1.uvl").id
+        file2_id = _attach_file(ds2, name="model2.uvl").id
+
+    first_add = test_client.post(f"/dataset/selection/toggle/{file1_id}")
+    assert first_add.status_code == 200
+    assert first_add.get_json()["selected"] is True
+    assert first_add.get_json()["count"] == 1
+
+    second_add = test_client.post(f"/dataset/selection/toggle/{file2_id}")
+    assert second_add.status_code == 200
+    assert second_add.get_json()["count"] == 2
+
+    remove_first = test_client.post(f"/dataset/selection/toggle/{file1_id}")
+    assert remove_first.status_code == 200
+    assert remove_first.get_json() == {
+        "status": "ok",
+        "hubfile_id": file1_id,
+        "selected": False,
+        "selected_ids": [file2_id],
+        "count": 1,
+    }
+
+    with test_client.session_transaction() as sess:
+        assert sess[SELECTED_MODELS_SESSION_KEY] == [file2_id]
+
+
+def test_model_selection_toggle_rejects_missing_and_unpublished_models(test_client):
+    with test_client.application.app_context():
+        owner = UserRepository().create(email="validator@example.com", password="pass")
+        published = _make_dataset(owner.id, title="Published", doi="10.1234/pub")
+        unpublished = _make_dataset(owner.id, title="Draft", doi=None)
+        pub_file_id = _attach_file(published, name="pub.uvl").id
+        unpub_file_id = _attach_file(unpublished, name="draft.uvl").id
+
+    missing_empty = test_client.post(f"/dataset/selection/toggle/{unpub_file_id + 9999}")
+    assert missing_empty.status_code == 404
+    assert missing_empty.get_json()["status"] == "error"
+    assert missing_empty.get_json()["count"] == 0
+
+    unpub_empty = test_client.post(f"/dataset/selection/toggle/{unpub_file_id}")
+    assert unpub_empty.status_code == 400
+    assert unpub_empty.get_json()["status"] == "error"
+    assert unpub_empty.get_json()["count"] == 0
+
+    with test_client.session_transaction() as sess:
+        assert SELECTED_MODELS_SESSION_KEY not in sess
+
+    assert test_client.post(f"/dataset/selection/toggle/{pub_file_id}").status_code == 200
+
+    missing_with_existing = test_client.post(f"/dataset/selection/toggle/{unpub_file_id + 9999}")
+    assert missing_with_existing.status_code == 404
+    assert missing_with_existing.get_json()["selected_ids"] == [pub_file_id]
+    assert missing_with_existing.get_json()["count"] == 1
+
+    unpub_with_existing = test_client.post(f"/dataset/selection/toggle/{unpub_file_id}")
+    assert unpub_with_existing.status_code == 400
+    assert unpub_with_existing.get_json()["selected_ids"] == [pub_file_id]
+    assert unpub_with_existing.get_json()["count"] == 1
+
+    with test_client.session_transaction() as sess:
+        assert sess[SELECTED_MODELS_SESSION_KEY] == [pub_file_id]
+
+
+def test_model_selection_clear_empties_session(test_client):
+    with test_client.application.app_context():
+        owner = UserRepository().create(email="clearer@example.com", password="pass")
+        published = _make_dataset(owner.id, title="Published", doi="10.1234/pub-clear")
+        file_id = _attach_file(published, name="pub.uvl").id
+
+    assert test_client.post(f"/dataset/selection/toggle/{file_id}").status_code == 200
+
+    cleared = test_client.post("/dataset/selection/clear")
+    assert cleared.status_code == 200
+    assert cleared.get_json() == {"status": "ok", "selected_ids": [], "count": 0}
+
+    with test_client.session_transaction() as sess:
+        assert SELECTED_MODELS_SESSION_KEY not in sess
+
+
+def test_model_selection_context_processor_exposes_globals_across_routes(test_client):
+    with test_client.application.app_context():
+        owner = UserRepository().create(email="jinja@example.com", password="pass")
+        published = _make_dataset(owner.id, title="Published", doi="10.1234/pub-jinja")
+        file_id = _attach_file(published, name="pub.uvl").id
+
+    recorded = []
+
+    def _capture(sender, template, context, **extra):
+        recorded.append((template.name, context))
+
+    with template_rendered.connected_to(_capture, test_client.application):
+        assert test_client.get("/").status_code == 200
+        assert recorded[-1][1]["selected_model_ids"] == []
+        assert recorded[-1][1]["selected_models_count"] == 0
+
+        assert test_client.post(f"/dataset/selection/toggle/{file_id}").status_code == 200
+        assert test_client.get("/").status_code == 200
+        assert recorded[-1][1]["selected_model_ids"] == [file_id]
+        assert recorded[-1][1]["selected_models_count"] == 1
+
+        assert test_client.post("/dataset/selection/clear").status_code == 200
+        assert test_client.get("/").status_code == 200
+        assert recorded[-1][1]["selected_model_ids"] == []
+        assert recorded[-1][1]["selected_models_count"] == 0
