@@ -50,3 +50,40 @@ def test_download_record_repr_exposes_file_and_cookie():
     assert "id=9" in text
     assert "file_id=42" in text
     assert "cookie=cookie-b" in text
+
+
+def test_hubfile_provenance_fields_default_to_none():
+    hubfile = Hubfile(name="model.uvl", checksum="abc", size=10, feature_model_id=1)
+
+    assert hubfile.source_dataset_id is None
+    assert hubfile.source_doi is None
+
+
+def test_hubfile_accepts_optional_provenance_fields():
+    hubfile = Hubfile(
+        name="curated.uvl",
+        checksum="abc",
+        size=10,
+        feature_model_id=1,
+        source_dataset_id=42,
+        source_doi="10.1234/source",
+    )
+
+    assert hubfile.source_dataset_id == 42
+    assert hubfile.source_doi == "10.1234/source"
+
+
+def test_hubfile_table_schema_defines_nullable_provenance_columns_and_fk():
+    columns = Hubfile.__table__.columns
+
+    source_dataset_col = columns["source_dataset_id"]
+    assert source_dataset_col.nullable is True
+    fks = list(source_dataset_col.foreign_keys)
+    assert len(fks) == 1
+    assert fks[0].target_fullname == "data_set.id"
+    assert fks[0].name == "fk_file_source_dataset_id_data_set"
+    assert fks[0].ondelete == "SET NULL"
+
+    source_doi_col = columns["source_doi"]
+    assert source_doi_col.nullable is True
+    assert source_doi_col.type.length == 120

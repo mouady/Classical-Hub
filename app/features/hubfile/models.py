@@ -14,6 +14,18 @@ class Hubfile(db.Model):
     checksum = db.Column(db.String(120), nullable=False)
     size = db.Column(db.Integer, nullable=False)
     feature_model_id = db.Column(db.Integer, db.ForeignKey("feature_model.id"), nullable=False)
+    source_dataset_id = db.Column(
+        db.Integer,
+        db.ForeignKey("data_set.id", name="fk_file_source_dataset_id_data_set", ondelete="SET NULL"),
+        nullable=True,
+    )
+    source_doi = db.Column(db.String(120), nullable=True)
+
+    source_dataset = db.relationship(
+        "DataSet",
+        foreign_keys=[source_dataset_id],
+        backref=db.backref("derived_files", lazy=True),
+    )
 
     def get_formatted_size(self):
         from app.features.dataset.services import SizeService
