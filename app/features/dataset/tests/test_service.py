@@ -13,12 +13,16 @@ from app.features.auth.repositories import UserRepository
 from app.features.dataset.models import PublicationType
 from app.features.dataset.repositories import AuthorRepository, DataSetRepository, DSMetaDataRepository
 from app.features.dataset.services import (
+    SELECTED_MODELS_SESSION_KEY,
     DataSetService,
     DOIMappingService,
     DSDownloadRecordService,
     DSMetaDataService,
     DSViewRecordService,
+    ModelSelectionService,
 )
+from app.features.featuremodel.repositories import FeatureModelRepository, FMMetaDataRepository
+from app.features.hubfile.repositories import HubfileRepository
 
 pytestmark = pytest.mark.service
 
@@ -242,3 +246,53 @@ def test_save_temp_file_rejects_unknown_dataset_types(test_app, clean_database, 
 
         assert result["code"] == 400
         assert result["message"] == "Unknown dataset type: unknown"
+
+
+def _attach_hubfile(dataset, name="model.uvl"):
+    fm_meta = FMMetaDataRepository().create(
+        uvl_filename=name,
+        title=f"Model {name}",
+        description="Feature model description",
+        publication_type=PublicationType.SOFTWARE_DOCUMENTATION,
+    )
+    feature_model = FeatureModelRepository().create(data_set_id=dataset.id, fm_meta_data_id=fm_meta.id)
+    return HubfileRepository().create(name=name, checksum="deadbeef", size=128, feature_model_id=feature_model.id)
+
+
+def test_model_selection_service_validates_against_database_and_manages_session(test_app, clean_database):
+    with test_app.app_context():
+        owner = _make_user("owner@example.com")
+        published = _make_dataset(owner, title="Published", doi="10.1234/published")
+        unpublished = _make_dataset(owner, title="Local draft", doi=None)
+        pub_file = _attach_hubfile(published, name="published.uvl")
+        unpub_file = _attach_hubfile(unpublished, name="draft.uvl")
+
+        service = ModelSelectionService()
+        session_store = {}
+
+        added = service.toggle_model(pub_file.id, session_store)
+        assert added["code"] == 200
+        assert added["selected"] is True
+        assert added["selected_ids"] == [pub_file.id]
+        assert added["count"] == 1
+
+        rejected_unpublished = service.toggle_model(unpub_file.id, session_store)
+        assert rejected_unpublished["code"] == 400
+        assert rejected_unpublished["status"] == "error"
+        assert session_store[SELECTED_MODELS_SESSION_KEY] == [pub_file.id]
+
+        rejected_missing = service.toggle_model(pub_file.id + 9999, session_store)
+        assert rejected_missing["code"] == 404
+        assert rejected_missing["status"] == "error"
+        assert session_store[SELECTED_MODELS_SESSION_KEY] == [pub_file.id]
+
+        removed = service.toggle_model(pub_file.id, session_store)
+        assert removed["code"] == 200
+        assert removed["selected"] is False
+        assert removed["selected_ids"] == []
+        assert removed["count"] == 0
+
+        service.toggle_model(pub_file.id, session_store)
+        cleared = service.clear_selection(session_store)
+        assert cleared == {"status": "ok", "code": 200, "selected_ids": [], "count": 0}
+        assert SELECTED_MODELS_SESSION_KEY not in session_store
