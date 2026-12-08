@@ -5,12 +5,12 @@ import shutil
 import uuid
 from typing import Optional
 
-from flask import request
+from flask import has_request_context, request, session
 from splent_framework.services.BaseService import BaseService
 
 from app.features.auth.services import AuthenticationService
 from app.features.dataset.dataset_types import DEFAULT_DATASET_TYPE, get_dataset_type
-from app.features.dataset.models import DataSet, DSMetaData, DSViewRecord
+from app.features.dataset.models import DataSet, DSMetaData, DSViewRecord, PublicationType
 from app.features.dataset.repositories import (
     AuthorRepository,
     DataSetRepository,
@@ -37,6 +37,178 @@ def calculate_checksum_and_size(file_path):
         content = file.read()
         hash_md5 = hashlib.md5(content).hexdigest()
         return hash_md5, file_size
+
+
+def _normalize_optional_text(value) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def _coerce_publication_type(value) -> Optional[PublicationType]:
+    if isinstance(value, PublicationType):
+        return value
+    if value is None:
+        return PublicationType.NONE
+    if not isinstance(value, str):
+        return None
+
+    cleaned = value.strip()
+    if not cleaned:
+        return PublicationType.NONE
+
+    upper = cleaned.upper()
+    if upper in PublicationType.__members__:
+        return PublicationType[upper]
+
+    lower = cleaned.lower()
+    for publication_type in PublicationType:
+        if publication_type.value == lower:
+            return publication_type
+    return None
+
+
+def _normalize_authors(raw_authors) -> tuple[Optional[list[dict]], Optional[str]]:
+    if raw_authors is None:
+        return [], None
+    if not isinstance(raw_authors, (list, tuple)):
+        return None, "Dataset authors must be a list"
+
+    normalized: list[dict] = []
+    for entry in raw_authors:
+        if hasattr(entry, "get_author") and callable(entry.get_author):
+            author_data = entry.get_author() or {}
+        elif isinstance(entry, dict):
+            author_data = entry
+        else:
+            return None, "Each author must be a mapping"
+
+        name = _normalize_optional_text(author_data.get("name"))
+        if not name:
+            continue
+        normalized.append(
+            {
+                "name": name,
+                "affiliation": _normalize_optional_text(author_data.get("affiliation")),
+                "orcid": _normalize_optional_text(author_data.get("orcid")),
+            }
+        )
+    return normalized, None
+
+
+def _extract_curated_metadata(metadata) -> tuple[Optional[dict], list[dict], Optional[str]]:
+    if metadata is None:
+        return None, [], "Dataset metadata is required"
+
+    if hasattr(metadata, "get_dsmetadata") and callable(metadata.get_dsmetadata):
+        raw_meta = metadata.get_dsmetadata() or {}
+        raw_authors = (
+            metadata.get_authors() if hasattr(metadata, "get_authors") and callable(metadata.get_authors) else []
+        )
+    elif isinstance(metadata, dict):
+        raw_meta = metadata
+        raw_authors = metadata.get("authors")
+    else:
+        return None, [], "Dataset metadata must be a mapping or form"
+
+    if not isinstance(raw_meta, dict):
+        return None, [], "Dataset metadata must be a mapping"
+
+    title = _normalize_optional_text(raw_meta.get("title"))
+    if not title:
+        return None, [], "Dataset title is required"
+
+    raw_description = raw_meta.get("description") if raw_meta.get("description") is not None else raw_meta.get("desc")
+    description = _normalize_optional_text(raw_description)
+    if not description:
+        return None, [], "Dataset description is required"
+
+    publication_type = _coerce_publication_type(raw_meta.get("publication_type"))
+    if publication_type is None:
+        return None, [], "Invalid publication type"
+
+    raw_tags = raw_meta.get("tags")
+    if raw_tags is None:
+        tags = None
+    elif isinstance(raw_tags, (list, tuple)):
+        cleaned_tags = [item.strip() for item in raw_tags if isinstance(item, str) and item.strip()]
+        tags = ", ".join(cleaned_tags) or None
+    elif isinstance(raw_tags, str):
+        tags = raw_tags.strip() or None
+    else:
+        return None, [], "Dataset tags must be a string or list"
+
+    authors, author_error = _normalize_authors(raw_authors)
+    if author_error:
+        return None, [], author_error
+
+    dsmetadata_kwargs = {
+        "title": title,
+        "description": description,
+        "publication_type": publication_type,
+        "publication_doi": _normalize_optional_text(raw_meta.get("publication_doi")),
+        "tags": tags,
+    }
+    return dsmetadata_kwargs, authors or [], None
+
+
+def _normalize_selected_model_ids(selected_model_ids) -> tuple[Optional[list[int]], Optional[str]]:
+    if selected_model_ids is None or isinstance(selected_model_ids, (str, bytes, dict)):
+        return None, "Selected model IDs must be an iterable of positive integers"
+
+    try:
+        iterator = iter(selected_model_ids)
+    except TypeError:
+        return None, "Selected model IDs must be an iterable of positive integers"
+
+    normalized_ids: list[int] = []
+    seen: set[int] = set()
+    for item in iterator:
+        if isinstance(item, bool) or not isinstance(item, int) or item <= 0:
+            return None, "Each selected model ID must be a positive integer"
+        if item not in seen:
+            seen.add(item)
+            normalized_ids.append(item)
+
+    if not normalized_ids:
+        return None, "At least one published model must be selected"
+    return normalized_ids, None
+
+
+def _build_main_author(current_user) -> dict:
+    profile = getattr(current_user, "profile", None)
+    if profile is not None:
+        surname = _normalize_optional_text(getattr(profile, "surname", None))
+        name = _normalize_optional_text(getattr(profile, "name", None))
+        full_name = ", ".join(part for part in (surname, name) if part)
+        if full_name:
+            return {
+                "name": full_name,
+                "affiliation": _normalize_optional_text(getattr(profile, "affiliation", None)),
+                "orcid": _normalize_optional_text(getattr(profile, "orcid", None)),
+            }
+
+    return {
+        "name": _normalize_optional_text(getattr(current_user, "email", None)) or "Unknown Author",
+        "affiliation": None,
+        "orcid": None,
+    }
+
+
+def _disambiguate_filename(filename: str, used_names: set[str]) -> str:
+    if filename not in used_names:
+        return filename
+    base, ext = os.path.splitext(filename)
+    index = 1
+    while f"{base} ({index}){ext}" in used_names:
+        index += 1
+    return f"{base} ({index}){ext}"
+
+
+def _append_if_missing(collection, item) -> None:
+    if collection is not None and item not in collection:
+        collection.append(item)
 
 
 class DataSetService(BaseService):
@@ -197,6 +369,227 @@ class DataSetService(BaseService):
         os.remove(target)
         return {"status": "ok", "code": 200, "message": "File deleted successfully"}
 
+    def _dataset_uploads_dir(self, user_id: int, dataset_id: int) -> str:
+        working_dir = os.getenv("WORKING_DIR", "")
+        return os.path.join(working_dir, "uploads", f"user_{user_id}", f"dataset_{dataset_id}")
+
+    def _publish_dataset_to_zenodo(self, dataset: DataSet, current_user) -> dict:
+        """Create, populate, publish a Zenodo/Fakenodo deposition and persist its DOI."""
+        # Imported inside the method to avoid a circular import at module load.
+        from app.features.zenodo.services import ZenodoService
+
+        zenodo = ZenodoService()
+        try:
+            zenodo_data = zenodo.create_new_deposition(dataset) or {}
+        except Exception as exc:
+            logger.exception("Exception while creating deposition in Zenodo: %s", exc)
+            return {
+                "status": "partial",
+                "code": 200,
+                "message": f"could not create deposition in Zenodo: {exc}",
+                "doi": None,
+            }
+
+        deposition_id = zenodo_data.get("id")
+        if not zenodo_data.get("conceptrecid") or deposition_id is None:
+            return {
+                "status": "partial",
+                "code": 200,
+                "message": "Zenodo deposition response did not include a deposition ID and concept record ID",
+                "doi": None,
+            }
+
+        self.update_dsmetadata(dataset.ds_meta_data_id, deposition_id=deposition_id)
+        try:
+            for feature_model in dataset.feature_models:
+                zenodo.upload_file(dataset, deposition_id, feature_model, user=current_user)
+            zenodo.publish_deposition(deposition_id)
+            deposition_doi = zenodo.get_doi(deposition_id)
+            if not (isinstance(deposition_doi, str) and deposition_doi.strip()):
+                raise ValueError("Zenodo did not return a valid DOI after publishing deposition")
+            cleaned_doi = deposition_doi.strip()
+            self.update_dsmetadata(dataset.ds_meta_data_id, dataset_doi=cleaned_doi)
+        except Exception as exc:
+            msg = f"could not upload feature models to Zenodo and update DOI: {exc}"
+            logger.exception("Exception while publishing dataset %s to Zenodo: %s", dataset.id, exc)
+            return {"status": "partial", "code": 200, "message": msg, "doi": None}
+
+        return {
+            "status": "ok",
+            "code": 200,
+            "message": "Everything works!",
+            "doi": cleaned_doi,
+        }
+
+    def _validate_curated_selection(self, normalized_ids: list[int]) -> tuple[Optional[list[dict]], Optional[dict]]:
+        resolved_entries: list[dict] = []
+        for hubfile_id in normalized_ids:
+            hubfile = self.hubfilerepository.get_by_id(hubfile_id)
+            if hubfile is None:
+                return None, {"status": "error", "code": 404, "message": f"Model {hubfile_id} not found"}
+
+            source_dataset = self.hubfilerepository.get_dataset_by_hubfile(hubfile)
+            source_meta = getattr(source_dataset, "ds_meta_data", None) if source_dataset else None
+            source_doi = (getattr(source_meta, "dataset_doi", None) or "").strip()
+            if not source_dataset or not source_doi:
+                return None, {
+                    "status": "error",
+                    "code": 400,
+                    "message": "All selected models must belong to published datasets",
+                }
+
+            source_path = os.path.join(
+                self._dataset_uploads_dir(source_dataset.user_id, source_dataset.id),
+                hubfile.name,
+            )
+            if not os.path.isfile(source_path):
+                return None, {
+                    "status": "error",
+                    "code": 404,
+                    "message": f"Source file not found on disk for model {hubfile.id}",
+                }
+
+            resolved_entries.append(
+                {
+                    "hubfile": hubfile,
+                    "source_dataset": source_dataset,
+                    "source_doi": source_doi,
+                    "source_path": source_path,
+                }
+            )
+        return resolved_entries, None
+
+    def _clone_feature_model_metadata(self, source_hubfile, target_filename: str):
+        source_fm = getattr(source_hubfile, "feature_model", None)
+        source_meta = getattr(source_fm, "fm_meta_data", None)
+
+        if source_meta is not None:
+            publication_type = _coerce_publication_type(getattr(source_meta, "publication_type", None))
+            fmmetadata = self.fmmetadata_repository.create(
+                commit=False,
+                uvl_filename=target_filename,
+                title=getattr(source_meta, "title", None) or target_filename,
+                description=getattr(source_meta, "description", None) or "",
+                publication_type=publication_type or PublicationType.NONE,
+                publication_doi=getattr(source_meta, "publication_doi", None),
+                tags=getattr(source_meta, "tags", None),
+                uvl_version=getattr(source_meta, "uvl_version", None),
+            )
+            for src_author in getattr(source_meta, "authors", None) or []:
+                author = self.author_repository.create(
+                    commit=False,
+                    fm_meta_data_id=fmmetadata.id,
+                    name=src_author.name,
+                    affiliation=getattr(src_author, "affiliation", None),
+                    orcid=getattr(src_author, "orcid", None),
+                )
+                _append_if_missing(getattr(fmmetadata, "authors", None), author)
+            return fmmetadata
+
+        return self.fmmetadata_repository.create(
+            commit=False,
+            uvl_filename=target_filename,
+            title=target_filename,
+            description="",
+            publication_type=PublicationType.NONE,
+        )
+
+    def create_curated_dataset(self, current_user, metadata, selected_model_ids, session_store=None) -> dict:
+        """Create an independent curated dataset from selected published models and publish it."""
+        if current_user is None or getattr(current_user, "id", None) is None:
+            return {"status": "error", "code": 400, "message": "Authenticated user is required"}
+
+        dsmetadata_kwargs, extra_authors, metadata_error = _extract_curated_metadata(metadata)
+        if metadata_error:
+            return {"status": "error", "code": 400, "message": metadata_error}
+
+        normalized_ids, selection_error = _normalize_selected_model_ids(selected_model_ids)
+        if selection_error:
+            return {"status": "error", "code": 400, "message": selection_error}
+
+        resolved_entries, validation_error = self._validate_curated_selection(normalized_ids)
+        if validation_error:
+            return validation_error
+
+        dest_dir = None
+        try:
+            dsmetadata = self.dsmetadata_repository.create(commit=False, **dsmetadata_kwargs)
+            main_author = _build_main_author(current_user)
+            for author_data in [main_author] + extra_authors:
+                author = self.author_repository.create(commit=False, ds_meta_data_id=dsmetadata.id, **author_data)
+                _append_if_missing(getattr(dsmetadata, "authors", None), author)
+
+            dataset = self.create(commit=False, user_id=current_user.id, ds_meta_data_id=dsmetadata.id)
+            if getattr(dataset, "ds_meta_data", None) is None:
+                dataset.ds_meta_data = dsmetadata
+
+            dest_dir = self._dataset_uploads_dir(current_user.id, dataset.id)
+            os.makedirs(dest_dir, exist_ok=True)
+
+            used_names: set[str] = set()
+            for entry in resolved_entries:
+                source_hubfile = entry["hubfile"]
+                source_dataset = entry["source_dataset"]
+                source_doi = entry["source_doi"]
+                source_path = entry["source_path"]
+
+                target_filename = _disambiguate_filename(source_hubfile.name, used_names)
+                used_names.add(target_filename)
+                dest_path = os.path.join(dest_dir, target_filename)
+                shutil.copy2(source_path, dest_path)
+
+                checksum, size = calculate_checksum_and_size(dest_path)
+                fmmetadata = self._clone_feature_model_metadata(source_hubfile, target_filename)
+                fm = self.feature_model_repository.create(
+                    commit=False, data_set_id=dataset.id, fm_meta_data_id=fmmetadata.id
+                )
+                if getattr(fm, "fm_meta_data", None) is None:
+                    fm.fm_meta_data = fmmetadata
+                _append_if_missing(getattr(dataset, "feature_models", None), fm)
+
+                curated_file = self.hubfilerepository.create(
+                    commit=False,
+                    name=target_filename,
+                    checksum=checksum,
+                    size=size,
+                    feature_model_id=fm.id,
+                    source_dataset_id=source_dataset.id,
+                    source_doi=source_doi,
+                )
+                _append_if_missing(getattr(fm, "files", None), curated_file)
+
+            self.repository.session.commit()
+        except Exception as exc:
+            logger.exception("Exception while creating curated dataset locally: %s", exc)
+            self.repository.session.rollback()
+            if dest_dir and os.path.isdir(dest_dir):
+                shutil.rmtree(dest_dir, ignore_errors=True)
+            return {"status": "error", "code": 500, "message": str(exc)}
+
+        publish_result = self._publish_dataset_to_zenodo(dataset, current_user)
+        if publish_result["status"] != "ok":
+            return {
+                "status": "partial",
+                "code": 200,
+                "message": publish_result["message"],
+                "dataset": dataset,
+                "dataset_id": dataset.id,
+                "doi": None,
+            }
+
+        target_session = session_store if session_store is not None else (session if has_request_context() else None)
+        if target_session is not None:
+            ModelSelectionService(self.hubfilerepository).clear_selection(target_session)
+
+        return {
+            "status": "ok",
+            "code": 200,
+            "message": "Curated dataset created and published successfully",
+            "dataset": dataset,
+            "dataset_id": dataset.id,
+            "doi": publish_result["doi"],
+        }
+
     def upload_dataset(self, form, current_user) -> dict:
         """End-to-end dataset upload: persist locally, push to Zenodo, clean up.
 
@@ -215,29 +608,9 @@ class DataSetService(BaseService):
             return {"status": "error", "code": 400, "message": str(exc)}
 
         # ── Push to Zenodo (best-effort: failure here is "partial") ─────
-        # Imported inside the method to avoid a circular import at module load.
-        from app.features.zenodo.services import ZenodoService
-
-        zenodo = ZenodoService()
-        zenodo_data = {}
-        try:
-            zenodo_data = zenodo.create_new_deposition(dataset) or {}
-        except Exception as exc:
-            logger.exception("Exception while creating deposition in Zenodo: %s", exc)
-
-        if zenodo_data.get("conceptrecid"):
-            deposition_id = zenodo_data.get("id")
-            self.update_dsmetadata(dataset.ds_meta_data_id, deposition_id=deposition_id)
-            try:
-                for feature_model in dataset.feature_models:
-                    zenodo.upload_file(dataset, deposition_id, feature_model)
-                zenodo.publish_deposition(deposition_id)
-                deposition_doi = zenodo.get_doi(deposition_id)
-                self.update_dsmetadata(dataset.ds_meta_data_id, dataset_doi=deposition_doi)
-            except Exception as exc:
-                msg = f"could not upload feature models to Zenodo and update DOI: {exc}"
-                # The local dataset already exists; surface a 200 with a warning.
-                return {"status": "partial", "code": 200, "message": msg}
+        publish_result = self._publish_dataset_to_zenodo(dataset, current_user)
+        if publish_result["status"] != "ok":
+            return {"status": "partial", "code": 200, "message": publish_result["message"]}
 
         # ── Clean up the user's temp folder ─────────────────────────────
         temp_path = current_user.temp_folder()
