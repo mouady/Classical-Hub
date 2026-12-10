@@ -12,7 +12,7 @@ from app.features.dataset.dataset_types import dataset_types
 from app.features.dataset.models import DataSet
 from app.features.dataset.seeders import DataSetSeeder
 from app.features.musicxml.models import MusicXMLScore
-from app.features.musicxml.seeders import MusicXMLSeeder
+from app.features.musicxml.seeders import MusicXMLSeeder, purge_qa_pre_datasets
 
 pytestmark = pytest.mark.integration
 
@@ -194,3 +194,98 @@ def test_seeders_are_idempotent_and_restore_missing_files_on_disk(test_app, clea
         assert DataSet.query.count() == dataset_count
         assert MusicXMLScore.query.count() == score_count
         assert os.path.isfile(score_path)
+
+
+def test_purge_qa_pre_datasets_removes_only_qa_pre_entries(test_app, clean_database, monkeypatch, tmp_path):
+    from app import db
+    from app.features.dataset.models import (
+        Author,
+        DOIMapping,
+        DSDownloadRecord,
+        DSMetaData,
+        DSMetrics,
+        DSViewRecord,
+        PublicationType,
+    )
+    from app.features.featuremodel.models import FeatureModel, FMMetaData, FMMetrics
+    from app.features.hubfile.models import Hubfile, HubfileDownloadRecord, HubfileViewRecord
+
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+
+    with test_app.app_context():
+        AuthSeeder().run()
+        MusicXMLSeeder().run()
+        DataSetSeeder().run()
+
+        owner = User.query.filter_by(email="user1@example.com").first()
+        qa_metrics = DSMetrics(number_of_models="1", number_of_features="2")
+        db.session.add(qa_metrics)
+        db.session.flush()
+
+        qa_meta = DSMetaData(
+            title="QA PRE - UVL - Colección curada",
+            description="QA test dataset",
+            publication_type=PublicationType.OTHER,
+            dataset_doi="10.5072/zenodo.805986691",
+            ds_metrics_id=qa_metrics.id,
+        )
+        db.session.add(qa_meta)
+        db.session.flush()
+
+        db.session.add(Author(name="Datasets, QA", ds_meta_data_id=qa_meta.id))
+        qa_ds = DataSet(user_id=owner.id, ds_meta_data_id=qa_meta.id, dataset_type="uvl")
+        db.session.add(qa_ds)
+        db.session.flush()
+
+        fm_metrics = FMMetrics(solver="1", not_solver="0")
+        db.session.add(fm_metrics)
+        db.session.flush()
+        fm_meta = FMMetaData(
+            uvl_filename="qa.uvl",
+            title="QA Model",
+            description="QA model",
+            publication_type=PublicationType.OTHER,
+            fm_metrics_id=fm_metrics.id,
+        )
+        db.session.add(fm_meta)
+        db.session.flush()
+        db.session.add(Author(name="QA Author", fm_meta_data_id=fm_meta.id))
+        fm = FeatureModel(data_set_id=qa_ds.id, fm_meta_data_id=fm_meta.id)
+        db.session.add(fm)
+        db.session.flush()
+
+        qa_file = Hubfile(name="qa.uvl", checksum="abc", size=42, feature_model_id=fm.id)
+        db.session.add(qa_file)
+        db.session.flush()
+
+        db.session.add(HubfileViewRecord(file_id=qa_file.id, view_cookie="c1"))
+        db.session.add(HubfileDownloadRecord(file_id=qa_file.id, download_cookie="c2"))
+        db.session.add(DSViewRecord(dataset_id=qa_ds.id, view_cookie="c3"))
+        db.session.add(DSDownloadRecord(dataset_id=qa_ds.id, download_cookie="c4"))
+        db.session.add(DOIMapping(dataset_doi_old="10.5072/zenodo.old", dataset_doi_new="10.5072/zenodo.805986691"))
+
+        # Link an existing real UVL file via source_dataset_id to verify safe nulling.
+        real_file = Hubfile.query.filter(Hubfile.id != qa_file.id).first()
+        real_file.source_dataset_id = qa_ds.id
+        db.session.commit()
+
+        qa_ds_id = qa_ds.id
+        qa_file_id = qa_file.id
+        qa_dir = tmp_path / "uploads" / f"user_{owner.id}" / f"dataset_{qa_ds_id}"
+        qa_dir.mkdir(parents=True, exist_ok=True)
+        (qa_dir / "qa.uvl").write_text("features\n    Root\n", encoding="utf-8")
+
+        removed = purge_qa_pre_datasets()
+        assert removed == 1
+        assert not qa_dir.exists()
+        assert DataSet.query.filter_by(id=qa_ds_id).first() is None
+        assert DSMetaData.query.filter_by(title="QA PRE - UVL - Colección curada").first() is None
+        assert Hubfile.query.filter_by(id=qa_file_id).first() is None
+        assert DataSet.query.count() == 7
+        assert MusicXMLScore.query.count() == 6
+
+        db.session.refresh(real_file)
+        assert real_file.source_dataset_id is None
+
+        # Running a second time is idempotent.
+        assert purge_qa_pre_datasets() == 0
