@@ -6,14 +6,18 @@ file endpoints) as well as the ``/api/v1/datasets`` REST resource.
 
 import io
 from datetime import datetime, timezone
+from threading import Thread
+from urllib.parse import urlsplit
 
 import pytest
 from flask import template_rendered
+from werkzeug.serving import make_server
 
 from app.features.auth.repositories import UserRepository
 from app.features.dataset.models import PublicationType
 from app.features.dataset.repositories import DataSetRepository, DOIMappingRepository, DSMetaDataRepository
 from app.features.dataset.services import SELECTED_MODELS_SESSION_KEY
+from app.features.fakenodo.services import fakenodo_service
 from app.features.featuremodel.repositories import FeatureModelRepository, FMMetaDataRepository
 from app.features.hubfile.repositories import HubfileRepository
 
@@ -182,6 +186,62 @@ def test_upload_dataset_rejects_a_form_that_fails_validation(test_client):
     errors = response.get_json()["message"]
     assert "title" in errors
     assert "desc" in errors
+
+
+def test_upload_publishes_to_fakenodo_over_http(test_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+    monkeypatch.delenv("UPLOADS_DIR", raising=False)
+    fakenodo_service.reset()
+    server = make_server("127.0.0.1", 0, test_client.application)
+    fakenodo_url = f"http://127.0.0.1:{server.server_port}/fakenodo"
+    monkeypatch.setenv("ZENODO_API_URL", f"{fakenodo_url}/api/deposit/depositions")
+    worker = Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        _signup(test_client)
+        upload = test_client.post(
+            "/dataset/file/upload",
+            data={"file": (io.BytesIO(b"features\n\tRoot\n"), "score.uvl")},
+            content_type="multipart/form-data",
+        )
+        assert upload.status_code == 200
+        filename = upload.get_json()["filename"]
+
+        publication = test_client.post(
+            "/dataset/upload",
+            data={
+                "title": "Published with Fakenodo",
+                "desc": "An example model published by the normal upload form",
+                "publication_type": "datamanagementplan",
+                "feature_models-0-uvl_filename": filename,
+                "feature_models-0-title": "Example model",
+                "feature_models-0-desc": "Metadata for the uploaded UVL file",
+                "feature_models-0-publication_type": "other",
+            },
+        )
+        assert publication.status_code == 200, publication.get_json()
+        assert publication.get_json()["message"] == "Everything works!"
+
+        depositions = test_client.get("/fakenodo/api/deposit/depositions").get_json()
+        assert len(depositions) == 1
+        deposition = depositions[0]
+        assert deposition["submitted"] is True
+        assert deposition["metadata"]["title"] == "Published with Fakenodo"
+        assert deposition["files"] == [{"filename": filename}]
+
+        [dataset] = test_client.get("/api/v1/datasets/").get_json()["items"]
+        assert urlsplit(dataset["doi"]).path.rstrip("/") == f"/doi/{deposition['doi']}"
+        detail = test_client.get(f"/doi/{deposition['doi']}/")
+        assert detail.status_code == 200
+        html = detail.get_data(as_text=True)
+        assert f'{fakenodo_url}/records/{deposition["id"]}' in html
+        assert filename in html
+    finally:
+        server.shutdown()
+        worker.join(timeout=5)
+        server.server_close()
+        fakenodo_service.reset()
 
 
 def test_temp_file_upload_rejects_anything_that_is_not_uvl(test_client, monkeypatch, tmp_path):

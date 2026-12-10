@@ -1,6 +1,7 @@
 """Repository-level tests for hubfile — hubfile repositories against the DB."""
 
 import pytest
+from sqlalchemy import delete
 
 from app import db
 from app.features.auth.models import User
@@ -64,6 +65,35 @@ def test_get_dataset_by_hubfile_returns_the_owning_dataset(test_app, clean_datab
 
         assert found is not None
         assert found.id == dataset.id
+
+
+def test_source_doi_survives_deletion_of_the_origin_dataset(test_app, clean_database):
+    with test_app.app_context():
+        owner = User(email="origin@example.com", password="ownerpass")
+        origin_meta = DSMetaData(
+            title="Origin",
+            description="Origin dataset",
+            publication_type=PublicationType.OTHER,
+            dataset_doi="10.1234/origin",
+        )
+        db.session.add_all([owner, origin_meta])
+        db.session.flush()
+        origin = DataSet(user_id=owner.id, ds_meta_data_id=origin_meta.id)
+        db.session.add(origin)
+        db.session.flush()
+
+        _, curated, copied_file = _make_hubfile(email="curator@example.com")
+        copied_file.source_dataset_id = origin.id
+        copied_file.source_doi = origin_meta.dataset_doi
+        db.session.commit()
+
+        db.session.execute(delete(DataSet).where(DataSet.id == origin.id))
+        db.session.commit()
+        db.session.refresh(copied_file)
+
+        assert copied_file.source_dataset_id is None
+        assert copied_file.source_doi == "10.1234/origin"
+        assert HubfileRepository().get_dataset_by_hubfile(copied_file).id == curated.id
 
 
 def test_get_owner_user_picks_the_right_owner_among_several(test_app, clean_database):
