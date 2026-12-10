@@ -4,40 +4,46 @@
 
 {% block content %}
 
-<h1 class="h2 mb-3"><b>Two-factor authentication</b></h1>
+<div class="row justify-content-center">
+    <div class="col-12 col-md-8 col-lg-6">
 
-{% include "_flash_messages.html" %}
+        <div class="mb-3">
+            <h1 class="h2 mb-1"><b>Two-factor authentication</b></h1>
+            <p class="text-muted small mb-0">Verify your identity to complete signing in to ClassicalHub.</p>
+        </div>
 
-<div class="row">
-    <div class="col-12">
+        {% include "_flash_messages.html" %}
 
-        <form action="{{ url_for('auth.login_two_factor') }}" method="post" novalidate>
-            {{ form.hidden_tag() }}
+        <div class="card ch-auth-card">
+            <div class="card-body p-4">
 
-            <div class="row">
-                <div class="col-md-6 col-lg-6 col-xs-12">
-                    <p>Enter the code shown by your authenticator app, or one of your recovery codes.</p>
+                <form action="{{ url_for('auth.login_two_factor') }}" method="post" novalidate>
+                    {{ form.hidden_tag() }}
+
+                    <p class="text-muted small mb-3">
+                        Enter the code shown by your authenticator app, or one of your recovery codes.
+                    </p>
+
                     <div class="mb-3">
                         {{ form.code.label(class="form-label") }}
                         {{ form.code(class="form-control", placeholder="123456", autocomplete="one-time-code", autofocus=true) }}
                         {% for error in form.code.errors %}
-                        <span style="color: red;">{{ error }}</span>
+                        <span class="text-danger small d-block mt-1">{{ error }}</span>
                         {% endfor %}
                         {% if code_error %}
-                        <span id="two-factor-login-error" style="color: red;">{{ code_error }}</span>
+                        <span id="two-factor-login-error" class="text-danger small d-block mt-1">{{ code_error }}</span>
                         {% endif %}
                     </div>
-                </div>
-            </div>
 
-            <div class="row">
-                <div class="col-lg-6 col-12">
-                    {{ form.submit(class="btn btn-primary") }}
-                    <a class="btn btn-link" href="{{ url_for('auth.login') }}">Back to login</a>
-                </div>
-            </div>
+                    <div class="d-flex align-items-center gap-2">
+                        {{ form.submit(class="btn btn-primary") }}
+                        <a class="btn btn-outline-secondary" href="{{ url_for('auth.login') }}">Back to login</a>
+                    </div>
 
-        </form>
+                </form>
+
+            </div>
+        </div>
 
     </div>
 </div>

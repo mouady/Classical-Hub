@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="favBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1d2638"/>
+      <stop offset="100%" stop-color="#121824"/>
+    </linearGradient>
+    <linearGradient id="favGold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ebd08c"/>
+      <stop offset="60%" stop-color="#c99a44"/>
+      <stop offset="100%" stop-color="#9e7124"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#favBg)" stroke="url(#favGold)" stroke-width="2.5"/>
+  <rect x="7" y="7" width="50" height="50" rx="10" fill="none" stroke="#7c2d3b" stroke-width="1.4" stroke-opacity="0.9"/>
+  <g stroke="#faf8f4" stroke-opacity="0.18" stroke-width="1">
+    <line x1="12" y1="22" x2="52" y2="22"/>
+    <line x1="12" y1="27" x2="52" y2="27"/>
+    <line x1="12" y1="32" x2="52" y2="32"/>
+    <line x1="12" y1="37" x2="52" y2="37"/>
+    <line x1="12" y1="42" x2="52" y2="42"/>
+  </g>
+  <path d="M28 43.5c0 2.8-2.8 5-6 5s-5.4-1.9-5.4-4.4 2.8-4.9 6-4.9c1.4 0 2.7.4 3.6 1V20.8l18.4-4.5v22c0 2.8-2.8 5-6 5s-5.4-1.9-5.4-4.4 2.8-4.9 6-4.9c1.4 0 2.7.4 3.6 1V22.2l-14.8 3.7v17.6z" fill="url(#favGold)"/>
+</svg>
