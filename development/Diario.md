@@ -12,6 +12,8 @@
 
 # Registro de decisiones importantes
 
+El [informe de pruebas](Pruebas.md) recoge la cobertura por Work Item, el recuento para la evaluación y los comandos de ejecución.
+
 ## [19/11/2026]
 
 ### Despliegue continuo (CD) y protección de `main`

@@ -12,21 +12,12 @@ browsable is the connection check behind ``/zenodo/test``, which the
 dataset upload page calls on load, and the Zenodo record link that a
 synchronized dataset shows. That is what these tests drive.
 
-Two limits shape what can be asserted here:
-
-* this deployment has no ``ZENODO_ACCESS_TOKEN``, so the sandbox API
-  answers 403 and the check reports a failure. The tests assert the
-  contract of the answer and only inspect the failure text once the check
-  has actually reported a failure, so a configured token would not turn
-  them red;
-* the warning banner that the upload page is supposed to reveal when the
-  check fails never appears, because the script that calls the endpoint is
-  served from ``/zenodo/scripts/scripts.js`` and that URL 404s. It is not
-  covered here for that reason.
-
-Everything below is read-only: no deposition is ever created through the
-browser.
+The runner and the live app need the same ``ZENODO_API_URL``. Point it at
+the isolated Fakenodo API to exercise a successful connection check without
+contacting Zenodo or leaving a temporary deposition behind.
 """
+
+import os
 
 import pytest
 from selenium.webdriver.common.by import By
@@ -36,6 +27,9 @@ from selenium.webdriver.support.ui import WebDriverWait
 from tests.selenium_support import close_driver, get_host_for_selenium_testing, initialize_driver
 
 pytestmark = pytest.mark.e2e
+
+DEPOSITIONS_PATH = "/api/deposit/depositions"
+SANDBOX_API = f"https://sandbox.zenodo.org{DEPOSITIONS_PATH}"
 
 # Seeded datasets are all synchronized, and deposition ids mirror dataset ids.
 SEEDED_RECORDS = {"10.1234/dataset1": "1", "10.1234/dataset2": "2"}
@@ -56,8 +50,8 @@ def _connection_check(driver, host):
 
 
 def _record_url(deposition_id):
-    # Development points at the Zenodo sandbox rather than production.
-    return f"https://sandbox.zenodo.org/records/{deposition_id}"
+    api_url = os.getenv("ZENODO_API_URL", SANDBOX_API).rstrip("/")
+    return f"{api_url.removesuffix(DEPOSITIONS_PATH)}/records/{deposition_id}"
 
 
 def test_connection_check_answers_anonymous_callers_with_a_success_flag():
@@ -93,6 +87,37 @@ def test_connection_check_failure_names_the_rejected_step_and_response_code():
         joined = " ".join(body["messages"])
         assert "Failed to create test deposition on Zenodo" in joined
         assert "Response code:" in joined
+    finally:
+        close_driver(driver)
+
+
+def test_fakenodo_connection_check_leaves_no_temporary_deposition():
+    api_url = os.getenv("ZENODO_API_URL", "").rstrip("/")
+    if not api_url.endswith(f"/fakenodo{DEPOSITIONS_PATH}"):
+        pytest.skip("This scenario requires a development server configured with Fakenodo")
+
+    driver = initialize_driver()
+    try:
+        host = get_host_for_selenium_testing()
+        driver.get(host)
+        result = driver.execute_async_script("""
+            const done = arguments[arguments.length - 1];
+            const deposits = '/fakenodo/api/deposit/depositions';
+            async function getJson(path) {
+                const response = await fetch(path);
+                if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+                return response.json();
+            }
+            (async () => {
+                const before = await getJson(deposits);
+                const check = await getJson('/zenodo/test');
+                const after = await getJson(deposits);
+                done({before, check, after});
+            })().catch(error => done({error: String(error)}));
+            """)
+        assert "error" not in result, result
+        assert result["check"]["success"] is True, result["check"]
+        assert result["after"] == result["before"]
     finally:
         close_driver(driver)
 

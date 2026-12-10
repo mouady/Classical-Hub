@@ -28,6 +28,7 @@ class DatasetBehavior(TaskSet):
     def on_start(self):
         self.dataset_ids = list(FALLBACK_DATASET_IDS)
         self.dois = list(FALLBACK_DOIS)
+        self.published_file_ids = []
         self.login()
         self.discover_catalog()
 
@@ -65,7 +66,13 @@ class DatasetBehavior(TaskSet):
             return
 
         dataset_ids = [item["dataset_id"] for item in items if item.get("dataset_id")]
-        dois = [item["doi"].split("/doi/", 1)[1] for item in items if "/doi/" in (item.get("doi") or "")]
+        dois = []
+        for item in items:
+            doi = (item.get("doi") or "").partition("/doi/")[2].strip()
+            if not doi or doi == "None":
+                continue
+            dois.append(doi)
+            self.published_file_ids.extend(file["file_id"] for file in item.get("files", []))
 
         if dataset_ids:
             self.dataset_ids = dataset_ids
@@ -97,6 +104,23 @@ class DatasetBehavior(TaskSet):
         response = self.client.get(f"/api/v1/datasets/{dataset_id}", name="/api/v1/datasets/[id]")
         if response.status_code != 200:
             print(f"Dataset API detail failed: {response.status_code}")
+
+    @task(2)
+    def select_and_clear_published_model(self):
+        if not self.published_file_ids:
+            return
+
+        file_id = random.choice(self.published_file_ids)
+        try:
+            with self.client.post(
+                f"/dataset/selection/toggle/{file_id}", name="/dataset/selection/toggle/[id]", catch_response=True
+            ) as response:
+                if response.status_code != 200 or response.json().get("selected_ids") != [file_id]:
+                    response.failure("The published model was not selected")
+        finally:
+            with self.client.post("/dataset/selection/clear", catch_response=True) as response:
+                if response.status_code != 200 or response.json().get("selected_ids") != []:
+                    response.failure("The model selection was not cleared")
 
     @task(2)
     def open_upload_form(self):
