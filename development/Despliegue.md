@@ -72,7 +72,7 @@ Cada registro recibe `latest` cuando la release es estable. Para desplegar una v
 | Local en Ubuntu 24.04 (WSL) | Python 3.13 instaló las dependencias, MariaDB llegó a la revisión `5343bbc92d00`, el catálogo devolvió cuatro datasets de ejemplo y Fakenodo respondió con HTTP 200. |
 | Docker de desarrollo | El catálogo devolvió los cuatro datasets, Fakenodo respondió con HTTP 200 y la base de pruebas quedó accesible con el usuario de la aplicación. |
 | Docker de producción | Nginx y el catálogo respondieron con HTTP 200 después de migrar una base vacía. La página inicial enlazó a la release correspondiente al tag de prueba. |
-| Vagrant | `vagrant validate` y `vagrant up --provider=virtualbox` completaron. Ansible aprovisionó MariaDB, aplicó las migraciones, cargó los ejemplos y comprobó el catálogo de la VM. |
+| Vagrant | `vagrant validate` y `vagrant up --provider=virtualbox` completaron. Ansible aprovisionó MariaDB, aplicó las migraciones y cargó los ejemplos. Tras repetir `vagrant provision`, el catálogo siguió devolviendo los cuatro datasets. |
 | Imagen de Render | Migró una base vacía y sirvió la página inicial y el catálogo en el puerto indicado por `PORT`. |
 | Render PRE y PROD | El panel confirmó `trunk` para PRE y `main` para PROD, con el Dockerfile y contexto indicados arriba. Ambos mostraban `b2c8501` como último despliegue activo, anterior a las puntas de las dos ramas. Las peticiones públicas agotaron el tiempo de espera y los registros de ese despliegue estaban fuera del periodo de retención. |
 | Release | `1.1.0` apunta a `main`. Una simulación local comprobó ambos nombres de imagen y la actualización de `latest` solo en releases estables. |

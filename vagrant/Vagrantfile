@@ -39,7 +39,7 @@ Vagrant.configure("2") do |config|
     }
   end
 
-  config.vm.provision "shell", run: "always", inline: "systemctl restart classical-hub-dev.service"
+  config.vm.provision "shell", run: "always", inline: "systemctl start classical-hub-dev.service"
 
   config.vm.provider "virtualbox" do |vb|
     vb.memory = 2048
