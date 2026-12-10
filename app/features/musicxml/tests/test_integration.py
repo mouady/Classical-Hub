@@ -164,7 +164,7 @@ def test_end_to_end_musicxml_dataset_upload_view_download_and_explore(test_app, 
     assert explore_uvl.get_json() == []
 
 
-def test_seeders_are_idempotent_and_restore_missing_files_on_disk(test_app, monkeypatch, tmp_path):
+def test_seeders_are_idempotent_and_restore_missing_files_on_disk(test_app, clean_database, monkeypatch, tmp_path):
     monkeypatch.setenv("WORKING_DIR", str(tmp_path))
 
     with test_app.app_context():

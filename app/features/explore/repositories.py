@@ -43,6 +43,7 @@ class ExploreRepository(BaseRepository):
             .outerjoin(FeatureModel.fm_meta_data)
             .outerjoin(DataSet.musicxml_scores)
             .filter(DSMetaData.dataset_doi.isnot(None))  # Exclude datasets with empty dataset_doi
+            .filter(or_(FeatureModel.id.isnot(None), MusicXMLScore.id.isnot(None)))
         )
 
         if filters:
