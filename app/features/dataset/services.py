@@ -244,6 +244,9 @@ class DataSetService(BaseService):
             uvl_filename = feature_model.fm_meta_data.uvl_filename
             shutil.move(os.path.join(source_dir, uvl_filename), dest_dir)
 
+        for score in getattr(dataset, "musicxml_scores", None) or []:
+            shutil.move(os.path.join(source_dir, score.filename), dest_dir)
+
     def get_synchronized(self, current_user_id: int) -> DataSet:
         return self.repository.get_synchronized(current_user_id)
 
@@ -284,27 +287,63 @@ class DataSetService(BaseService):
                 author = self.author_repository.create(commit=False, ds_meta_data_id=dsmetadata.id, **author_data)
                 dsmetadata.authors.append(author)
 
-            dataset = self.create(commit=False, user_id=current_user.id, ds_meta_data_id=dsmetadata.id)
+            raw_type = getattr(getattr(form, "dataset_type", None), "data", None) or DEFAULT_DATASET_TYPE
+            dataset_type_name = raw_type.strip().lower()
+            dataset = self.create(
+                commit=False,
+                user_id=current_user.id,
+                ds_meta_data_id=dsmetadata.id,
+                dataset_type=dataset_type_name,
+            )
 
-            for feature_model in form.feature_models:
-                uvl_filename = feature_model.uvl_filename.data
-                fmmetadata = self.fmmetadata_repository.create(commit=False, **feature_model.get_fmmetadata())
-                for author_data in feature_model.get_authors():
-                    author = self.author_repository.create(commit=False, fm_meta_data_id=fmmetadata.id, **author_data)
-                    fmmetadata.authors.append(author)
+            if dataset_type_name == "musicxml":
+                from app.features.musicxml.repositories import MusicXMLScoreRepository
+                from app.features.musicxml.services import extract_musicxml_metadata
 
-                fm = self.feature_model_repository.create(
-                    commit=False, data_set_id=dataset.id, fm_meta_data_id=fmmetadata.id
-                )
+                score_repo = MusicXMLScoreRepository()
+                for score_entry in form.musicxml_files:
+                    filename = score_entry.filename.data
+                    file_path = os.path.join(current_user.temp_folder(), filename)
+                    checksum, size = calculate_checksum_and_size(file_path)
+                    extracted = extract_musicxml_metadata(file_path)
+                    override_title = _normalize_optional_text(getattr(score_entry.work_title, "data", None))
+                    override_composer = _normalize_optional_text(getattr(score_entry.composer, "data", None))
+                    score = score_repo.create(
+                        commit=False,
+                        data_set_id=dataset.id,
+                        filename=filename,
+                        checksum=checksum,
+                        size=size,
+                        work_title=override_title or extracted.get("work_title"),
+                        composer=override_composer or extracted.get("composer"),
+                        key_signature=extracted.get("key_signature"),
+                        time_signature=extracted.get("time_signature"),
+                        part_count=extracted.get("part_count"),
+                        measure_count=extracted.get("measure_count"),
+                    )
+                    dataset.musicxml_scores.append(score)
+            else:
+                for feature_model in form.feature_models:
+                    uvl_filename = feature_model.uvl_filename.data
+                    fmmetadata = self.fmmetadata_repository.create(commit=False, **feature_model.get_fmmetadata())
+                    for author_data in feature_model.get_authors():
+                        author = self.author_repository.create(
+                            commit=False, fm_meta_data_id=fmmetadata.id, **author_data
+                        )
+                        fmmetadata.authors.append(author)
 
-                # associated files in feature model
-                file_path = os.path.join(current_user.temp_folder(), uvl_filename)
-                checksum, size = calculate_checksum_and_size(file_path)
+                    fm = self.feature_model_repository.create(
+                        commit=False, data_set_id=dataset.id, fm_meta_data_id=fmmetadata.id
+                    )
 
-                file = self.hubfilerepository.create(
-                    commit=False, name=uvl_filename, checksum=checksum, size=size, feature_model_id=fm.id
-                )
-                fm.files.append(file)
+                    # associated files in feature model
+                    file_path = os.path.join(current_user.temp_folder(), uvl_filename)
+                    checksum, size = calculate_checksum_and_size(file_path)
+
+                    file = self.hubfilerepository.create(
+                        commit=False, name=uvl_filename, checksum=checksum, size=size, feature_model_id=fm.id
+                    )
+                    fm.files.append(file)
             self.repository.session.commit()
         except Exception as exc:
             logger.info(f"Exception creating dataset from form...: {exc}")
@@ -339,12 +378,18 @@ class DataSetService(BaseService):
                 "errors": errors,
             }
 
-        return {
+        result = {
             "status": "ok",
             "code": 200,
             "message": f"{dataset_type.label} uploaded and validated successfully",
             "filename": stored_name,
         }
+        if dataset_type.name == "musicxml":
+            from app.features.musicxml.services import extract_musicxml_metadata
+
+            target = os.path.join(current_user.temp_folder(), stored_name)
+            result["metadata"] = extract_musicxml_metadata(target)
+        return result
 
     def import_models_from_zip(self, file, current_user, dataset_type_name: str = DEFAULT_DATASET_TYPE) -> dict:
         dataset_type = get_dataset_type(dataset_type_name)
@@ -353,8 +398,9 @@ class DataSetService(BaseService):
         if not file or not file.filename or not file.filename.lower().endswith(".zip"):
             return {"status": "error", "code": 400, "message": "Select a .zip file to import"}
 
-        importer = ZipModelImporter(dataset_type, current_user.temp_folder())
-        return self._import_result(dataset_type, lambda: importer.import_archive(file.stream))
+        temp_folder = current_user.temp_folder()
+        importer = ZipModelImporter(dataset_type, temp_folder)
+        return self._import_result(dataset_type, lambda: importer.import_archive(file.stream), temp_folder)
 
     def import_models_from_github(
         self, url, branch, folder, current_user, dataset_type_name: str = DEFAULT_DATASET_TYPE
@@ -363,11 +409,12 @@ class DataSetService(BaseService):
         if dataset_type is None:
             return {"status": "error", "code": 400, "message": f"Unknown dataset type: {dataset_type_name}"}
 
-        importer = GitHubModelImporter(ZipModelImporter(dataset_type, current_user.temp_folder()))
-        return self._import_result(dataset_type, lambda: importer.import_repository(url, branch, folder))
+        temp_folder = current_user.temp_folder()
+        importer = GitHubModelImporter(ZipModelImporter(dataset_type, temp_folder))
+        return self._import_result(dataset_type, lambda: importer.import_repository(url, branch, folder), temp_folder)
 
     @staticmethod
-    def _import_result(dataset_type, run_import) -> dict:
+    def _import_result(dataset_type, run_import, temp_folder: str) -> dict:
         try:
             report = run_import()
         except ModelImportError as exc:
@@ -379,7 +426,15 @@ class DataSetService(BaseService):
             message += f", {len(report.ignored)} other file(s) ignored"
         if not imported:
             return {"status": "error", "code": 400, "message": message, **report.as_dict()}
-        return {"status": "ok", "code": 200, "message": message, **report.as_dict()}
+
+        payload = {"status": "ok", "code": 200, "message": message, **report.as_dict()}
+        if dataset_type.name == "musicxml":
+            from app.features.musicxml.services import extract_musicxml_metadata
+
+            payload["metadata"] = {
+                name: extract_musicxml_metadata(os.path.join(temp_folder, name)) for name in report.imported
+            }
+        return payload
 
     def delete_temp_file(self, filename: str, current_user) -> dict:
         """Remove a previously-uploaded file from the user's temp folder."""
@@ -425,6 +480,8 @@ class DataSetService(BaseService):
         try:
             for feature_model in dataset.feature_models:
                 zenodo.upload_file(dataset, deposition_id, feature_model, user=current_user)
+            for score in getattr(dataset, "musicxml_scores", None) or []:
+                zenodo.upload_filename(dataset, deposition_id, score.filename, user=current_user)
             zenodo.publish_deposition(deposition_id)
             deposition_doi = zenodo.get_doi(deposition_id)
             if not (isinstance(deposition_doi, str) and deposition_doi.strip()):
@@ -668,8 +725,21 @@ class DataSetService(BaseService):
         return tmp_dir, zip_name
 
     def get_uvlhub_doi(self, dataset: DataSet) -> str:
-        domain = os.getenv("DOMAIN", "localhost")
-        return f"http://{domain}/doi/{dataset.ds_meta_data.dataset_doi}"
+        domain = os.getenv("DOMAIN", "localhost").strip().rstrip("/")
+        if not domain:
+            domain = "localhost"
+        if domain.startswith(("http://", "https://")):
+            return f"{domain}/doi/{dataset.ds_meta_data.dataset_doi}"
+
+        scheme = "http"
+        if has_request_context():
+            forwarded_proto = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
+            if request.is_secure or forwarded_proto == "https":
+                scheme = "https"
+        elif os.getenv("FLASK_ENV") == "production" and not domain.startswith(("localhost", "127.0.0.1")):
+            scheme = "https"
+
+        return f"{scheme}://{domain}/doi/{dataset.ds_meta_data.dataset_doi}"
 
 
 class AuthorService(BaseService):
@@ -859,3 +929,37 @@ class ModelSelectionService:
         if hasattr(session_store, "modified"):
             session_store.modified = True
         return {"status": "ok", "code": 200, "selected_ids": [], "count": 0}
+
+    def get_selected_models(self, session_store) -> list[dict]:
+        """Return display details for published models currently selected in session."""
+        selected_models: list[dict] = []
+        size_service = SizeService()
+
+        for hubfile_id in self.get_selected_ids(session_store):
+            hubfile = self.hubfile_repository.get_by_id(hubfile_id)
+            if hubfile is None:
+                continue
+
+            source_dataset = self.hubfile_repository.get_dataset_by_hubfile(hubfile)
+            source_meta = getattr(source_dataset, "ds_meta_data", None) if source_dataset else None
+            source_doi = (getattr(source_meta, "dataset_doi", None) or "").strip()
+            if not source_dataset or not source_doi:
+                continue
+
+            formatted_size = (
+                hubfile.get_formatted_size()
+                if callable(getattr(hubfile, "get_formatted_size", None))
+                else size_service.get_human_readable_size(getattr(hubfile, "size", 0) or 0)
+            )
+            selected_models.append(
+                {
+                    "hubfile_id": hubfile.id,
+                    "name": hubfile.name,
+                    "formatted_size": formatted_size,
+                    "source_dataset_id": getattr(source_dataset, "id", None),
+                    "source_dataset_title": getattr(source_meta, "title", None) or source_doi,
+                    "source_doi": source_doi,
+                }
+            )
+
+        return selected_models

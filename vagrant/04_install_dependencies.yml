@@ -1,50 +1,38 @@
+---
 - hosts: all
   become: true
 
   tasks:
-    - name: Add deadsnakes PPA for installing Python 3.13
-      apt_repository:
+    - name: Add deadsnakes PPA for Python 3.13
+      ansible.builtin.apt_repository:
         repo: ppa:deadsnakes/ppa
         state: present
-        update_cache: yes
+        update_cache: true
 
-    - name: Update the system and install Python 3.13 and dependencies
-      apt:
+    - name: Install Python 3.13 and build dependencies
+      ansible.builtin.apt:
         name:
           - python3.13
           - python3.13-venv
           - python3.13-dev
           - build-essential
+          - libffi-dev
+          - patch
           - mariadb-client
         state: present
 
-    - name: Install pip and setuptools for Python 3.13 from source
-      shell: |
-        set -e
-        wget https://bootstrap.pypa.io/get-pip.py -O /tmp/get-pip.py
-        python3.13 /tmp/get-pip.py
+    - name: Create the application virtual environment in the guest
+      ansible.builtin.command: python3.13 -m venv /opt/classical-hub/venv
       args:
-        executable: /bin/bash
+        creates: /opt/classical-hub/venv/bin/python
 
-    - name: Upgrade pip and setuptools for Python 3.13
-      shell: |
-        set -e
-        python3.13 -m pip install --upgrade pip setuptools
-      args:
-        executable: /bin/bash
+    - name: Install the pinned application dependencies
+      ansible.builtin.pip:
+        requirements: /vagrant/requirements.txt
+        executable: /opt/classical-hub/venv/bin/pip
 
-    - name: Set up the Python 3.13 virtual environment
-      command: python3.13 -m venv {{ working_dir }}/vagrant_venv
-      args:
-        creates: "{{ working_dir }}/vagrant_venv/bin/activate"
-
-    - name: Activate the virtual environment and install dependencies
-      shell: |
-        set -e
-        source {{ working_dir }}/vagrant_venv/bin/activate
-        pip install --upgrade pip
-        cd {{ working_dir }}
-        pip install -r requirements.txt
-        pip install -e ./rosemary
-      args:
-        executable: /bin/bash
+    - name: Install Rosemary from the shared checkout
+      ansible.builtin.pip:
+        name: /vagrant/rosemary
+        editable: true
+        executable: /opt/classical-hub/venv/bin/pip

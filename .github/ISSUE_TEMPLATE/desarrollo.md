@@ -1,7 +1,10 @@
 ---
 name: "Tarea de desarrollo"
 about: "Proponer una funcionalidad, mejora o cambio planificado."
+labels: enhancement
 ---
+
+<!-- El equipo asignará una prioridad al revisar la issue en Backlog. -->
 
 ## Descripción
 

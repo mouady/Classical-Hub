@@ -4,33 +4,38 @@
 
 {% block content %}
 
-    <h1 class="h2 mb-3"><b>Explore</b></h1>
+    <div class="d-flex align-items-end justify-content-between flex-wrap gap-2 mb-2">
+        <div>
+            <h1 class="h2 mb-1"><b>Explore</b></h1>
+            <p class="text-muted small mb-0">Filter the ClassicalHub archive by composer, work title, MusicXML score, UVL model, or publication type.</p>
+        </div>
+        <h3 class="h4 mb-0">
+            <span id="results_number" class="badge bg-secondary"></span>
+        </h3>
+    </div>
 
-    <div class="row">
+    <div class="ch-section-divider"></div>
 
-        <h3 class="h3 mb-3">
-                <span id="results_number"></span>
-            </h3>
+    <div class="row g-4">
 
         <div class="col-lg-7 scrollable-column">
-
 
             <div class="row">
 
                 <div id="results"></div>
 
-                <div class="col text-center" id="results_not_found">
-                    <img src="{{ url_for('static', filename='img/items/not_found.svg') }}"
-                         style="width: 50%; max-width: 100px; height: auto; margin-top: 30px"/>
-                    <p style="margin-top: 20px">
-                        We have not found any datasets that meet your search criteria. <br>How about trying some others?
-                    </p>
+                <div class="col text-center py-5" id="results_not_found">
+                    <div class="card">
+                        <div class="card-body py-5">
+                            <img src="{{ url_for('static', filename='img/items/not_found.svg') }}"
+                                 alt="No results found"
+                                 style="width: 50%; max-width: 96px; height: auto;"/>
+                            <p class="mt-3 mb-0 text-muted">
+                                We have not found any datasets that meet your search criteria. <br>How about trying some others?
+                            </p>
+                        </div>
+                    </div>
                 </div>
-
-                <div id="results_not_found" style="text-align: center;">
-
-                </div>
-
 
             </div>
         </div>
@@ -39,27 +44,32 @@
 
             {{ form.hidden_tag() }}
 
-            <div class="row">
-
-                <div class="col-12">
+            <div class="card ch-explore-filters">
+                <div class="card-header">
+                    <h5 class="card-title mb-0 d-flex align-items-center gap-2">
+                        <i data-feather="sliders" style="width: 16px; height: 16px;"></i>
+                        Search &amp; Filters
+                    </h5>
+                </div>
+                <div class="card-body">
 
                     <div class="row">
 
                         <div class="col-12">
                             <div class="mb-3">
                                 <label class="form-label" for="query">
-                                    Search for datasets by title, description, authors, tags, UVL files...
+                                    Search for datasets by title, description, authors, composers, tags, MusicXML or UVL files...
                                 </label>
                                 <input class="form-control" id="query" name="query" required="" type="text"
+                                       placeholder="e.g. Bach, Beethoven, Sonata, file7..."
                                        value="" autofocus>
                             </div>
                         </div>
 
-                        <div class="col-lg-6">
+                        <div class="col-md-6">
                             <div class="mb-3">
-                                <label class="form-label" for="publication_type">Filter by publication
-                                    type</label>
-                                <select class="form-control" id="publication_type" name="publication_type"
+                                <label class="form-label" for="publication_type">Filter by publication type</label>
+                                <select class="form-select" id="publication_type" name="publication_type"
                                         required="">
                                     <option value="any">Any</option>
                                     <option value="none">None</option>
@@ -83,32 +93,42 @@
                                     <option value="other">Other</option>
                                 </select>
                             </div>
+                        </div>
 
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label class="form-label" for="dataset_type">Filter by dataset type</label>
+                                <select class="form-select" id="dataset_type" name="dataset_type">
+                                    <option value="any">Any</option>
+                                    <option value="musicxml">MusicXML</option>
+                                    <option value="uvl">UVL</option>
+                                </select>
+                            </div>
                         </div>
 
                     </div>
 
-                    <div class="row">
+                    <div class="row mt-1">
 
-                        <div class="col-6">
-
-                            <div>
-                                Sort results by creation date
-                                <label class="form-check">
-                                    <input class="form-check-input" type="radio" value="newest" name="sorting"
-                                           checked="">
-                                    <span class="form-check-label">
-                                      Newest first
-                                    </span>
-                                </label>
-                                <label class="form-check">
-                                    <input class="form-check-input" type="radio" value="oldest" name="sorting">
-                                    <span class="form-check-label">
-                                      Oldest first
-                                    </span>
-                                </label>
+                        <div class="col-12">
+                            <div class="mb-3">
+                                <span class="form-label d-block">Sort results by creation date</span>
+                                <div class="d-flex gap-4">
+                                    <label class="form-check">
+                                        <input class="form-check-input" type="radio" value="newest" name="sorting"
+                                               checked="">
+                                        <span class="form-check-label">
+                                            Newest first
+                                        </span>
+                                    </label>
+                                    <label class="form-check">
+                                        <input class="form-check-input" type="radio" value="oldest" name="sorting">
+                                        <span class="form-check-label">
+                                            Oldest first
+                                        </span>
+                                    </label>
+                                </div>
                             </div>
-
                         </div>
 
                     </div>
@@ -116,37 +136,21 @@
                     <div class="row">
 
                         <div class="col-12">
-
-                            <div class="mt-3">
-
-                                <div id="authors">
-
-                                </div>
-
-                                <button id="clear-filters" class="btn btn-outline-primary">
-                                    <i data-feather="x-circle" style="vertical-align: middle; margin-top: -2px"></i>
-                                    Clear filters
-                                </button>
-
-
-                            </div>
-
+                            <div id="authors"></div>
+                            <button id="clear-filters" class="btn btn-outline-primary w-100">
+                                <i data-feather="x-circle" class="center-button-icon"></i>
+                                Clear filters
+                            </button>
                         </div>
+
                     </div>
 
                 </div>
-
-            </div>
-
-            <div class="row">
-
             </div>
 
         </div>
 
-
     </div>
-
 
 {% endblock %}
 

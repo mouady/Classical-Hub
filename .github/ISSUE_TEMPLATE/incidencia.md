@@ -1,9 +1,11 @@
 ---
 name: "Incidencia o arreglo"
 about: "Informar de un fallo para que el equipo pueda reproducirlo y validar su corrección."
+labels: bug
 ---
 
 <!-- Busca si el fallo ya está registrado. Si lo está, añade la información nueva a la issue existente. -->
+<!-- El equipo asignará una prioridad al revisar la issue en Backlog. -->
 
 ## Entorno
 

@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+
+cleanup=$(git config --get commit.cleanup || printf '%s' default)
+if [ "$cleanup" = strip ] || { [ "$cleanup" = default ] && [ "${GIT_EDITOR-}" != : ]; }; then
+    message=$(git stripspace --strip-comments < "$1")
+else
+    message=$(git stripspace < "$1")
+fi
+
+case "$message" in
+    *'
+'*) ;;
+    *)
+        if printf '%s\n' "$message" | grep -Eq '^[A-Za-z][A-Za-z0-9-]*(\([[:alnum:]_./-]+\))?!?: [^[:space:]].*$'; then
+            exit 0
+        fi
+        ;;
+esac
+
+printf '%s\n' 'commit-msg: usa Conventional Commits 1.0.0 en una sola línea, sin cuerpo ni pie.' \
+    'Ejemplo: feat(dataset): validar la partitura (#16)' >&2
+exit 1

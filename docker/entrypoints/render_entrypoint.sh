@@ -57,6 +57,12 @@ else
     flask db upgrade
 fi
 
-# Start the application using Gunicorn, binding it to port 80
-# Set the logging level to info and the timeout to 3600 seconds
-exec gunicorn --bind 0.0.0.0:80 app:app --log-level info --timeout 3600
+# Idempotently populate the classical MusicXML catalog and restore missing files on ephemeral disks.
+python -c "from app.features.musicxml.seeders import ensure_classical_catalog; ensure_classical_catalog()"
+
+# Render can override the default HTTP port with PORT.
+if [ "${FAKENODO_PRE_ENABLED:-}" = "1" ]; then
+    # Keep mock state in one process and let loopback HTTP requests run concurrently.
+    set -- --workers 1 --worker-class gevent
+fi
+exec gunicorn --bind "0.0.0.0:${PORT:-10000}" app:app --log-level info --timeout 3600 "$@"

@@ -1,3 +1,4 @@
+import pyotp
 from locust import HttpUser, TaskSet, between, task
 from splent_framework.environment.host import get_host_for_locust_testing
 from splent_framework.locust.common import fake, get_csrf_token
@@ -5,6 +6,10 @@ from splent_framework.locust.common import fake, get_csrf_token
 # Seeded account used by the read-only login traffic. Never mutated by these tasks.
 SEEDED_EMAIL = "user1@example.com"
 SEEDED_PASSWORD = "1234"
+
+TWO_FACTOR_EMAIL = "user3@example.com"
+TWO_FACTOR_PASSWORD = "tess-factor-2fa"
+TWO_FACTOR_SECRET = "UFMNPKDJQX33TDR4GKGLFYGMCPPAMFDT"
 
 
 class AuthBehavior(TaskSet):
@@ -112,6 +117,64 @@ class AuthBehavior(TaskSet):
         )
         if response.status_code != 200:
             print(f"Signup failed: {response.status_code}")
+
+        self.logout()
+
+    def start_two_factor_login(self):
+        self.logout()
+        response = self.client.get("/login", name="/login [GET]")
+        csrf_token = self.csrf_token_from(response)
+        if csrf_token is None:
+            return None
+
+        with self.client.post(
+            "/login",
+            name="/login [POST] 2FA",
+            data={
+                "email": TWO_FACTOR_EMAIL,
+                "password": TWO_FACTOR_PASSWORD,
+                "csrf_token": csrf_token,
+            },
+            catch_response=True,
+        ) as response:
+            if response.status_code != 200 or not response.url.endswith("/login/2fa"):
+                response.failure(f"Second step not reached: {response.status_code} {response.url}")
+                return None
+            return self.csrf_token_from(response)
+
+    @task(3)
+    def login_with_two_factor(self):
+        csrf_token = self.start_two_factor_login()
+        if csrf_token is None:
+            return
+
+        with self.client.post(
+            "/login/2fa",
+            name="/login/2fa [POST]",
+            data={"code": pyotp.TOTP(TWO_FACTOR_SECRET).now(), "csrf_token": csrf_token},
+            catch_response=True,
+        ) as response:
+            if response.status_code != 200 or "/login" in response.url:
+                response.failure(f"Second step rejected: {response.status_code} {response.url}")
+
+        self.logout()
+
+    @task(1)
+    def login_with_two_factor_wrong_code(self):
+        csrf_token = self.start_two_factor_login()
+        if csrf_token is None:
+            return
+
+        current_code = pyotp.TOTP(TWO_FACTOR_SECRET).now()
+        wrong_code = "000000" if current_code != "000000" else "111111"
+        with self.client.post(
+            "/login/2fa",
+            name="/login/2fa [POST] invalid code",
+            data={"code": wrong_code, "csrf_token": csrf_token},
+            catch_response=True,
+        ) as response:
+            if response.status_code != 200 or "Invalid code" not in response.text:
+                response.failure(f"Invalid code not reported: {response.status_code} {response.url}")
 
         self.logout()
 

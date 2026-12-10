@@ -1,6 +1,6 @@
 import io
 import os
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import pytest
 import requests
@@ -143,6 +143,23 @@ def test_encrypted_entries_are_rejected(tmp_path):
     assert _stored(tmp_path) == []
 
 
+def test_symlink_entries_are_rejected(tmp_path):
+    buffer = io.BytesIO()
+    with ZipFile(buffer, "w", ZIP_DEFLATED) as archive:
+        link_info = ZipInfo("link.uvl")
+        link_info.create_system = 3
+        link_info.external_attr = (0o120777 << 16) | 0x10
+        archive.writestr(link_info, "/etc/passwd")
+        archive.writestr("good.uvl", VALID_UVL)
+    buffer.seek(0)
+
+    report = _importer(tmp_path).import_archive(buffer)
+
+    assert report.imported == ["good.uvl"]
+    assert report.rejected == [{"file": "link.uvl", "reason": "Symbolic links are not supported"}]
+    assert _stored(tmp_path) == ["good.uvl"]
+
+
 @pytest.mark.parametrize(
     "name, expected",
     [
@@ -190,6 +207,9 @@ def test_parse_github_url_extracts_repository_branch_and_folder(url, branch, fol
         ("file:///etc/passwd", "", "", "github.com"),
         ("https://github.com/owner", "", "", "must point to a repository"),
         ("https://github.com/own er/repo", "", "", "not valid"),
+        ("https://github.com/../repo", "", "", "not valid"),
+        ("https://user:pass@github.com/owner/repo", "", "", "github.com"),
+        ("https://github.com:8443/owner/repo", "", "", "github.com"),
         ("https://github.com/owner/repo", "../main", "", "branch name is not valid"),
         ("https://github.com/owner/repo", "main;rm", "", "branch name is not valid"),
         ("https://github.com/owner/repo", "", "../secret", "folder path is not valid"),

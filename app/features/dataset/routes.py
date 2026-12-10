@@ -16,8 +16,8 @@ from flask import (
 from flask_login import current_user, login_required
 
 from app.features.dataset import dataset_bp
-from app.features.dataset.dataset_types import DEFAULT_DATASET_TYPE, get_dataset_type
-from app.features.dataset.forms import DataSetForm
+from app.features.dataset.dataset_types import DEFAULT_DATASET_TYPE, dataset_types, get_dataset_type
+from app.features.dataset.forms import CuratedDataSetForm, DataSetForm
 from app.features.dataset.services import (
     DataSetService,
     DOIMappingService,
@@ -47,10 +47,15 @@ def inject_model_selection():
 @dataset_bp.route("/dataset/upload", methods=["GET"])
 @login_required
 def create_dataset():
+    requested_type = (request.args.get("type") or DEFAULT_DATASET_TYPE).strip().lower()
+    selected_type = get_dataset_type(requested_type) or get_dataset_type(DEFAULT_DATASET_TYPE)
+    form = DataSetForm()
+    form.dataset_type.data = selected_type.name
     return render_template(
         "dataset/upload_dataset.html",
-        form=DataSetForm(),
-        dataset_type=get_dataset_type(DEFAULT_DATASET_TYPE),
+        form=form,
+        dataset_type=selected_type,
+        available_types=dataset_types(),
     )
 
 
@@ -81,13 +86,13 @@ def upload():
     dataset_type_name = request.form.get("dataset_type", DEFAULT_DATASET_TYPE)
     result = dataset_service.save_temp_file(request.files.get("file"), current_user, dataset_type_name)
     payload = {"message": result["message"]}
-    for key in ("filename", "errors"):
+    for key in ("filename", "errors", "metadata"):
         if key in result:
             payload[key] = result[key]
     return jsonify(payload), result["code"]
 
 
-_IMPORT_PAYLOAD_KEYS = ("message", "imported", "rejected", "ignored")
+_IMPORT_PAYLOAD_KEYS = ("message", "imported", "rejected", "ignored", "metadata")
 
 
 @dataset_bp.route("/dataset/file/import/zip", methods=["POST"])
@@ -190,3 +195,62 @@ def clear_model_selection():
     result = model_selection_service.clear_selection(session)
     payload = {k: v for k, v in result.items() if k != "code"}
     return jsonify(payload), result["code"]
+
+
+@dataset_bp.route("/dataset/create-from-selection", methods=["GET", "POST"])
+@login_required
+def create_from_selection():
+    form = CuratedDataSetForm()
+    selected_models = model_selection_service.get_selected_models(session)
+
+    if request.method == "GET":
+        return render_template(
+            "dataset/create_from_selection.html",
+            form=form,
+            selected_models=selected_models,
+        )
+
+    selected_ids = model_selection_service.get_selected_ids(session)
+    if not selected_ids or not selected_models:
+        return (
+            render_template(
+                "dataset/create_from_selection.html",
+                form=form,
+                selected_models=selected_models,
+                error="Debes seleccionar al menos un modelo publicado antes de crear un dataset curado.",
+            ),
+            400,
+        )
+
+    if not form.validate_on_submit():
+        return (
+            render_template(
+                "dataset/create_from_selection.html",
+                form=form,
+                selected_models=selected_models,
+            ),
+            400,
+        )
+
+    result = dataset_service.create_curated_dataset(
+        current_user=current_user,
+        metadata=form,
+        selected_model_ids=selected_ids,
+        session_store=session,
+    )
+
+    if result["status"] == "ok" and result.get("doi"):
+        return redirect(url_for("dataset.subdomain_index", doi=result["doi"]))
+
+    if result["status"] == "partial" and result.get("dataset_id"):
+        return redirect(url_for("dataset.get_unsynchronized_dataset", dataset_id=result["dataset_id"]))
+
+    return (
+        render_template(
+            "dataset/create_from_selection.html",
+            form=form,
+            selected_models=selected_models,
+            error=result.get("message", "No se pudo crear el dataset curado."),
+        ),
+        result.get("code", 400),
+    )

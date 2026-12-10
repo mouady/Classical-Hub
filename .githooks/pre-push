@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    case "$remote_ref" in
+        refs/heads/main|refs/heads/trunk)
+            if [ "$local_ref" = '(delete)' ]; then
+                printf 'pre-push: %s es una rama permanente de EGCFlow.\n' "$remote_ref" >&2
+                exit 1
+            fi
+            case "$remote_sha" in
+                *[!0]*)
+                    if ! git merge-base --is-ancestor "$remote_sha" "$local_sha"; then
+                        printf 'pre-push: %s solo admite avances fast-forward. Sincroniza con el remoto.\n' "$remote_ref" >&2
+                        exit 1
+                    fi
+                    ;;
+            esac
+            ;;
+    esac
+done

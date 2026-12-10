@@ -1,6 +1,7 @@
 import os
 import posixpath
 import re
+import stat
 import tempfile
 from dataclasses import dataclass, field
 from typing import BinaryIO, Callable, Optional
@@ -135,6 +136,9 @@ class ZipModelImporter:
             if entry.flag_bits & 0x1:
                 report.reject(relative, "Encrypted files are not supported")
                 continue
+            if stat.S_ISLNK(entry.external_attr >> 16):
+                report.reject(relative, "Symbolic links are not supported")
+                continue
             if entry.file_size > self.max_file_size:
                 report.reject(relative, f"File exceeds the maximum size of {human_size(self.max_file_size)}")
                 continue
@@ -143,11 +147,12 @@ class ZipModelImporter:
                 continue
 
             written = {"bytes": 0}
+            remaining_total = self.max_total_size - extracted_total
             stored_name, errors = store_validated_model(
                 self.temp_folder,
                 filename,
                 self.dataset_type,
-                lambda target: self._copy_member(zip_file, entry, target, written),
+                lambda target: self._copy_member(zip_file, entry, target, written, remaining_total),
             )
             extracted_total += written["bytes"]
             if stored_name is None:
@@ -157,8 +162,8 @@ class ZipModelImporter:
 
         return report
 
-    def _copy_member(self, zip_file: ZipFile, entry: ZipInfo, target: str, written: dict) -> None:
-        limit = min(entry.file_size, self.max_file_size)
+    def _copy_member(self, zip_file: ZipFile, entry: ZipInfo, target: str, written: dict, remaining_total: int) -> None:
+        limit = min(entry.file_size, self.max_file_size, remaining_total)
         with zip_file.open(entry) as source, open(target, "wb") as destination:
             while chunk := source.read(CHUNK_SIZE):
                 written["bytes"] += len(chunk)
@@ -186,14 +191,20 @@ class GitHubSource:
 
 def parse_github_url(url: str, branch: str = "", folder: str = "") -> GitHubSource:
     parsed = urlsplit((url or "").strip())
-    if parsed.scheme not in ("http", "https") or (parsed.hostname or "").lower() not in _GITHUB_HOSTS:
+    if (
+        parsed.scheme not in ("http", "https")
+        or (parsed.hostname or "").lower() not in _GITHUB_HOSTS
+        or parsed.username
+        or parsed.password
+        or parsed.port
+    ):
         raise ModelImportError("Only public repositories hosted on https://github.com are supported")
 
     segments = [segment for segment in parsed.path.split("/") if segment]
     if len(segments) < 2:
         raise ModelImportError("The URL must point to a repository: https://github.com/<owner>/<repo>")
     owner, repo = segments[0], segments[1].removesuffix(".git")
-    if not _NAME_PATTERN.match(owner) or not _NAME_PATTERN.match(repo) or repo in (".", ".."):
+    if not _NAME_PATTERN.match(owner) or not _NAME_PATTERN.match(repo) or owner in (".", "..") or repo in (".", ".."):
         raise ModelImportError("The repository owner or name is not valid")
 
     url_branch, url_folder = "", ""
@@ -207,7 +218,9 @@ def parse_github_url(url: str, branch: str = "", folder: str = "") -> GitHubSour
         branch=(branch or "").strip() or url_branch,
         folder=(folder or "").strip().strip("/") or url_folder,
     )
-    if source.branch and (not _REF_PATTERN.match(source.branch) or ".." in source.branch.split("/")):
+    if source.branch and (
+        not _REF_PATTERN.match(source.branch) or any(part in ("", ".", "..") for part in source.branch.split("/"))
+    ):
         raise ModelImportError("The branch name is not valid")
     if source.folder and safe_member_path(source.folder) is None:
         raise ModelImportError("The folder path is not valid")
@@ -250,6 +263,8 @@ class GitHubModelImporter:
             limit = self.zip_importer.max_archive_size
             try:
                 for chunk in response.iter_content(CHUNK_SIZE):
+                    if not chunk:
+                        continue
                     downloaded += len(chunk)
                     if downloaded > limit:
                         raise ModelImportError(f"The repository exceeds the maximum size of {human_size(limit)}")

@@ -13,7 +13,7 @@ import pytest
 
 from app.features.dataset import dataset_types as dataset_types_module
 from app.features.dataset.dataset_types import DatasetType, dataset_types, get_dataset_type, register_dataset_type
-from app.features.dataset.forms import DataSetForm
+from app.features.dataset.forms import BaseDataSetMetaDataForm, CuratedDataSetForm, DataSetForm
 from app.features.dataset.models import DataSet, PublicationType
 from app.features.dataset.services import (
     SELECTED_MODELS_SESSION_KEY,
@@ -296,6 +296,86 @@ def test_model_selection_clear_empties_session_and_resets_summary():
         "selected_model_ids": [],
         "selected_models_count": 0,
     }
+
+
+def test_model_selection_get_selected_models_enriches_published_entries_and_skips_invalid():
+    pub1 = (
+        SimpleNamespace(id=10, name="alpha.uvl", size=2048),
+        SimpleNamespace(id=101, ds_meta_data=SimpleNamespace(title="Dataset Alpha", dataset_doi="10.1234/alpha")),
+    )
+    pub2 = (
+        SimpleNamespace(id=20, name="beta.uvl", size=512),
+        SimpleNamespace(id=102, ds_meta_data=SimpleNamespace(title="Dataset Beta", dataset_doi=" 10.1234/beta ")),
+    )
+    draft = (
+        SimpleNamespace(id=30, name="draft.uvl", size=128),
+        SimpleNamespace(id=103, ds_meta_data=SimpleNamespace(title="Draft", dataset_doi=None)),
+    )
+    repo = _FakeHubfileRepository({10: pub1, 20: pub2, 30: draft})
+    service = ModelSelectionService(hubfile_repository=repo)
+    session_store = {SELECTED_MODELS_SESSION_KEY: [10, 999, 30, 20, "10"]}
+
+    selected = service.get_selected_models(session_store)
+
+    assert selected == [
+        {
+            "hubfile_id": 10,
+            "name": "alpha.uvl",
+            "formatted_size": "2.0 KB",
+            "source_dataset_id": 101,
+            "source_dataset_title": "Dataset Alpha",
+            "source_doi": "10.1234/alpha",
+        },
+        {
+            "hubfile_id": 20,
+            "name": "beta.uvl",
+            "formatted_size": "512 bytes",
+            "source_dataset_id": 102,
+            "source_dataset_title": "Dataset Beta",
+            "source_doi": "10.1234/beta",
+        },
+    ]
+    assert session_store[SELECTED_MODELS_SESSION_KEY] == [10, 999, 30, 20, "10"]
+    assert service.get_selected_models({}) == []
+
+
+def test_curated_dataset_form_reuses_metadata_fields_without_feature_models():
+    assert issubclass(CuratedDataSetForm, BaseDataSetMetaDataForm)
+    assert issubclass(DataSetForm, BaseDataSetMetaDataForm)
+
+    for field_name in ("title", "desc", "publication_type", "publication_doi", "tags", "authors"):
+        assert hasattr(CuratedDataSetForm, field_name)
+    assert not hasattr(CuratedDataSetForm, "feature_models")
+    assert hasattr(DataSetForm, "feature_models")
+
+    fake_form = SimpleNamespace(
+        title=SimpleNamespace(data="Curated Collection"),
+        desc=SimpleNamespace(data="A curated set of UVL models"),
+        publication_type=SimpleNamespace(data="article"),
+        publication_doi=SimpleNamespace(data="https://doi.org/10.1234/paper"),
+        tags=SimpleNamespace(data="curated,uvl"),
+        authors=[
+            SimpleNamespace(
+                get_author=lambda: {
+                    "name": "Ada Lovelace",
+                    "affiliation": "Analytical Engine",
+                    "orcid": "0000-0001-2345-6789",
+                }
+            )
+        ],
+        convert_publication_type=lambda value: CuratedDataSetForm.convert_publication_type(None, value),
+    )
+
+    assert CuratedDataSetForm.get_dsmetadata(fake_form) == {
+        "title": "Curated Collection",
+        "description": "A curated set of UVL models",
+        "publication_type": "JOURNAL_ARTICLE",
+        "publication_doi": "https://doi.org/10.1234/paper",
+        "tags": "curated,uvl",
+    }
+    assert CuratedDataSetForm.get_authors(fake_form) == [
+        {"name": "Ada Lovelace", "affiliation": "Analytical Engine", "orcid": "0000-0001-2345-6789"}
+    ]
 
 
 class _FakeUnitSession:

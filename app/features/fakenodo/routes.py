@@ -8,12 +8,23 @@ Configure ZENODO_API_URL=http://localhost:5000/fakenodo/api/deposit/depositions
 in your .env to point uvlhub at this mock instead of the real Zenodo.
 """
 
-from flask import jsonify, request
+from secrets import compare_digest
 
-from app.features.fakenodo import fakenodo_bp
+from flask import abort, current_app, jsonify, request
+
+from app.features.fakenodo import PRE_API_AUTHORIZATION, fakenodo_bp
 from app.features.fakenodo.services import fakenodo_service
 
 _BASE = "/api/deposit/depositions"
+
+
+@fakenodo_bp.before_request
+def require_internal_api_authorization():
+    if not current_app.config.get("FAKENODO_PRE_ENABLED") or request.endpoint == "fakenodo.get_record":
+        return
+    authorization = request.headers.get("Authorization", "")
+    if not compare_digest(authorization.encode(), PRE_API_AUTHORIZATION.encode()):
+        abort(404)
 
 
 @fakenodo_bp.route(_BASE, methods=["POST"])
@@ -88,6 +99,6 @@ def delete_deposition(dep_id):
 def get_record(dep_id):
     """Convenience endpoint so view_dataset.html links don't return 404."""
     dep = fakenodo_service.get_deposition(dep_id)
-    if not dep:
+    if not dep or (current_app.config.get("FAKENODO_PRE_ENABLED") and not dep["submitted"]):
         return jsonify({"message": "Record not found"}), 404
     return jsonify(dep), 200

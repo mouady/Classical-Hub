@@ -1,8 +1,7 @@
 """
 FakenodoService — in-memory simulation of the Zenodo Depositions API.
 
-Designed for development and testing: registered only under ``features_dev``
-in ``pyproject.toml`` so it is never loaded in production.
+Loaded in development and testing. PRE can opt in via ``FAKENODO_PRE_ENABLED``.
 
 Business rules implemented:
 1. Create deposition  → new incremental id, conceptdoi, doi = None.

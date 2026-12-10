@@ -1,0 +1,55 @@
+{% extends "base_template.html" %}
+
+{% block title %}Two-factor authentication{% endblock %}
+
+{% block content %}
+
+<div class="mb-2">
+    <h1 class="h2 mb-1">Disable two-factor authentication</h1>
+    <p class="text-muted small mb-0">Confirm with a current verification code to turn off two-factor authentication.</p>
+</div>
+
+<div class="ch-section-divider"></div>
+
+{% include "_flash_messages.html" %}
+
+<div class="row">
+
+    <div class="col-12 col-lg-8 col-xl-6">
+
+        <div class="card shadow-sm">
+            <div class="card-body p-4">
+
+                <p class="text-muted small">
+                    Enter a code from your authenticator app or one of your recovery codes.
+                    Your account will then be protected by your password only, and your recovery codes will stop working.
+                </p>
+
+                <form method="POST" action="{{ url_for('profile.two_factor_disable') }}" novalidate>
+                    {{ form.hidden_tag() }}
+
+                    <div class="mb-3">
+                        {{ form.code.label(class="form-label") }}
+                        {{ form.code(class="form-control", placeholder="123456", autocomplete="one-time-code", autofocus=true) }}
+                        {% for error in form.code.errors %}
+                            <span class="text-danger small d-block mt-1">{{ error }}</span>
+                        {% endfor %}
+                        {% if code_error %}
+                            <span id="two-factor-disable-error" class="text-danger small d-block mt-1">{{ code_error }}</span>
+                        {% endif %}
+                    </div>
+
+                    <div class="d-flex align-items-center gap-2">
+                        {{ form.submit(class="btn btn-danger") }}
+                        <a class="btn btn-outline-secondary" href="{{ url_for('profile.my_profile') }}">Cancel</a>
+                    </div>
+                </form>
+
+            </div>
+        </div>
+
+    </div>
+
+</div>
+
+{% endblock %}
