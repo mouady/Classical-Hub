@@ -6,7 +6,7 @@ import pytest
 
 from app import db
 from app.features.auth.models import User
-from app.features.dataset.models import Author, DataSet, DSMetaData, PublicationType
+from app.features.dataset.models import Author, DataSet, DSMetaData, DSMetrics, PublicationType
 from app.features.explore.services import ExploreService
 from app.features.featuremodel.models import FeatureModel, FMMetaData
 
@@ -23,13 +23,14 @@ def _owner():
     return user
 
 
-def _make_dataset(title, description, author_name, tags, created_at, publication_type):
+def _make_dataset(title, description, author_name, tags, created_at, publication_type, number_of_features=None):
     ds_meta_data = DSMetaData(
         title=title,
         description=description,
         publication_type=publication_type,
         dataset_doi="10.1234/default",
         tags=tags,
+        ds_metrics=DSMetrics(number_of_features=str(number_of_features)) if number_of_features is not None else None,
     )
     db.session.add(ds_meta_data)
     db.session.flush()
@@ -57,6 +58,7 @@ def _seed_corpus():
         "iot,home",
         datetime(2024, 1, 1),
         PublicationType.JOURNAL_ARTICLE,
+        number_of_features=10,
     )
     _make_dataset(
         "Car Configurator",
@@ -65,6 +67,7 @@ def _seed_corpus():
         "automotive",
         datetime(2024, 2, 1),
         PublicationType.BOOK,
+        number_of_features=120,
     )
     _make_dataset(
         "Home Banking",
@@ -109,3 +112,64 @@ def test_filter_forwards_publication_type_to_the_repository(test_app, clean_data
     with test_app.app_context():
         _seed_corpus()
         assert _titles(ExploreService().filter(publication_type="book")) == ["Car Configurator"]
+
+
+def test_filter_parses_the_author_and_strips_it(test_app, clean_database):
+    with test_app.app_context():
+        _seed_corpus()
+        assert _titles(ExploreService().filter(author="  carol  ")) == ["Home Banking"]
+
+
+def test_filter_parses_iso_dates_from_strings(test_app, clean_database):
+    with test_app.app_context():
+        _seed_corpus()
+        service = ExploreService()
+        assert _titles(service.filter(date_from="2024-02-01", date_to="2024-02-01")) == ["Car Configurator"]
+        assert _titles(service.filter(date_from="2024-02-01")) == ["Home Banking", "Car Configurator"]
+
+
+def test_filter_ignores_malformed_dates(test_app, clean_database):
+    with test_app.app_context():
+        _seed_corpus()
+        assert _titles(ExploreService().filter(date_from="yesterday", date_to="2024-13-01")) == [
+            "Home Banking",
+            "Car Configurator",
+            "Smart Home",
+        ]
+
+
+def test_filter_accepts_tags_as_a_comma_separated_string(test_app, clean_database):
+    with test_app.app_context():
+        _seed_corpus()
+        assert _titles(ExploreService().filter(tags="iot, finance")) == ["Home Banking", "Smart Home"]
+
+
+def test_filter_parses_counts_from_strings(test_app, clean_database):
+    with test_app.app_context():
+        _seed_corpus()
+        service = ExploreService()
+        assert _titles(service.filter(min_features="50")) == ["Car Configurator"]
+        assert _titles(service.filter(min_models="1", max_models="1")) == [
+            "Home Banking",
+            "Car Configurator",
+            "Smart Home",
+        ]
+
+
+def test_filter_ignores_negative_or_non_numeric_counts(test_app, clean_database):
+    with test_app.app_context():
+        _seed_corpus()
+        assert _titles(ExploreService().filter(min_models="-1", max_features="lots")) == [
+            "Home Banking",
+            "Car Configurator",
+            "Smart Home",
+        ]
+
+
+def test_filter_combines_parsed_filters(test_app, clean_database):
+    with test_app.app_context():
+        _seed_corpus()
+        service = ExploreService()
+        assert _titles(service.filter(query="home", tags="iot,finance", date_to="2024-02-01", max_features="20")) == [
+            "Smart Home"
+        ]

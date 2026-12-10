@@ -6,7 +6,7 @@ import pytest
 
 from app import db
 from app.features.auth.models import User
-from app.features.dataset.models import Author, DataSet, DSMetaData, PublicationType
+from app.features.dataset.models import Author, DataSet, DSMetaData, DSMetrics, PublicationType
 from app.features.featuremodel.models import FeatureModel, FMMetaData
 
 pytestmark = pytest.mark.integration
@@ -22,17 +22,20 @@ def _owner():
     return user
 
 
-def _make_dataset(title, description, author_name, tags, created_at, publication_type):
+def _make_dataset(
+    title, description, author_name, tags, created_at, publication_type, affiliation="Some University", features=None
+):
     ds_meta_data = DSMetaData(
         title=title,
         description=description,
         publication_type=publication_type,
         dataset_doi="10.1234/default",
         tags=tags,
+        ds_metrics=DSMetrics(number_of_features=str(features)) if features is not None else None,
     )
     db.session.add(ds_meta_data)
     db.session.flush()
-    db.session.add(Author(name=author_name, affiliation="Some University", ds_meta_data_id=ds_meta_data.id))
+    db.session.add(Author(name=author_name, affiliation=affiliation, ds_meta_data_id=ds_meta_data.id))
     dataset = DataSet(user_id=_owner().id, ds_meta_data_id=ds_meta_data.id, created_at=created_at)
     fm_meta_data = FMMetaData(
         uvl_filename=f"{title.lower().replace(' ', '_')}.uvl",
@@ -57,6 +60,8 @@ def _seed_corpus(test_app):
             "iot,home",
             datetime(2024, 1, 1),
             PublicationType.JOURNAL_ARTICLE,
+            affiliation="University of Seville",
+            features=10,
         )
         _make_dataset(
             "Car Configurator",
@@ -65,6 +70,7 @@ def _seed_corpus(test_app):
             "automotive",
             datetime(2024, 2, 1),
             PublicationType.BOOK,
+            features=120,
         )
         _make_dataset(
             "Home Banking",
@@ -73,6 +79,7 @@ def _seed_corpus(test_app):
             "finance",
             datetime(2024, 3, 1),
             PublicationType.JOURNAL_ARTICLE,
+            affiliation="University of Seville",
         )
 
 
@@ -82,6 +89,17 @@ def test_explore_page_renders_the_search_form(test_client):
     assert b"<b>Explore</b>" in response.data
     assert b'name="query"' in response.data
     assert b'name="publication_type"' in response.data
+    for field in (
+        "author",
+        "tags",
+        "date_from",
+        "date_to",
+        "min_models",
+        "max_models",
+        "min_features",
+        "max_features",
+    ):
+        assert f'name="{field}"'.encode() in response.data
 
 
 def test_search_returns_only_the_matching_datasets(test_app, test_client):
@@ -131,3 +149,63 @@ def test_search_without_a_json_body_behaves_like_an_unfiltered_search(test_app, 
         "Car Configurator",
         "Smart Home",
     ]
+
+
+def _search(test_client, **criteria):
+    response = test_client.post("/explore", json=criteria)
+    assert response.status_code == 200
+    return [dataset["title"] for dataset in response.get_json()]
+
+
+def test_search_filters_by_author(test_app, test_client):
+    _seed_corpus(test_app)
+    assert _search(test_client, author="Bob") == ["Car Configurator"]
+    assert _search(test_client, author="seville") == ["Home Banking", "Smart Home"]
+
+
+def test_search_filters_by_date_range(test_app, test_client):
+    _seed_corpus(test_app)
+    assert _search(test_client, date_from="2024-01-15", date_to="2024-02-15") == ["Car Configurator"]
+
+
+def test_search_filters_by_several_tags(test_app, test_client):
+    _seed_corpus(test_app)
+    assert _search(test_client, tags=["iot", "automotive"]) == ["Car Configurator", "Smart Home"]
+
+
+def test_search_filters_by_number_of_models_and_features(test_app, test_client):
+    _seed_corpus(test_app)
+    assert _search(test_client, min_models="1", max_models="1", min_features="100") == ["Car Configurator"]
+    assert _search(test_client, min_models="2") == []
+
+
+def test_search_combines_every_filter(test_app, test_client):
+    _seed_corpus(test_app)
+    criteria = {
+        "query": "home",
+        "publication_type": "article",
+        "sorting": "oldest",
+        "author": "Seville",
+        "tags": ["iot", "finance"],
+        "date_from": "2024-01-01",
+        "date_to": "2024-03-01",
+        "min_models": "1",
+        "max_features": "50",
+    }
+    assert _search(test_client, **criteria) == ["Smart Home"]
+    assert _search(test_client, **{**criteria, "max_features": ""}) == ["Smart Home", "Home Banking"]
+
+
+def test_search_ignores_invalid_filter_values(test_app, test_client):
+    _seed_corpus(test_app)
+    assert _search(
+        test_client,
+        author=None,
+        tags=7,
+        date_from="not-a-date",
+        date_to=20240101,
+        min_models="-3",
+        max_models="x",
+        min_features=[1],
+        max_features=True,
+    ) == ["Home Banking", "Car Configurator", "Smart Home"]
