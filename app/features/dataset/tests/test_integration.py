@@ -4,14 +4,17 @@ Covers the HTML routes (list / DOI landing page / unsynchronized view / temp
 file endpoints) as well as the ``/api/v1/datasets`` REST resource.
 """
 
+import hashlib
 import io
 import os
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
 from flask import template_rendered
 
+from app import db
 from app.features.auth.repositories import UserRepository
 from app.features.dataset.models import PublicationType
 from app.features.dataset.repositories import DataSetRepository, DOIMappingRepository, DSMetaDataRepository
@@ -19,6 +22,8 @@ from app.features.dataset.services import SELECTED_MODELS_SESSION_KEY, DataSetSe
 from app.features.fakenodo.services import fakenodo_service
 from app.features.featuremodel.repositories import FeatureModelRepository, FMMetaDataRepository
 from app.features.hubfile.repositories import HubfileRepository
+from app.features.hubfile.services import HubfileService
+from app.features.zenodo.services import ZenodoService
 
 pytestmark = pytest.mark.integration
 
@@ -684,3 +689,443 @@ def test_create_from_selection_redirects_to_unsynchronized_view_on_partial_publi
 
     assert response.status_code == 302
     assert "/dataset/unsynchronized/" in response.headers["Location"]
+
+
+def _spy_zenodo_service(monkeypatch):
+    """Wrap ZenodoService publication methods to record calls while delegating to Fakenodo."""
+    calls = []
+    orig_create = ZenodoService.create_new_deposition
+    orig_upload = ZenodoService.upload_file
+    orig_publish = ZenodoService.publish_deposition
+    orig_get_doi = ZenodoService.get_doi
+
+    def wrapped_create(self, dataset):
+        calls.append("create_new_deposition")
+        return orig_create(self, dataset)
+
+    def wrapped_upload(self, dataset, deposition_id, feature_model, user=None):
+        calls.append(f"upload_file:{feature_model.fm_meta_data.uvl_filename}")
+        return orig_upload(self, dataset, deposition_id, feature_model, user=user)
+
+    def wrapped_publish(self, deposition_id):
+        calls.append("publish_deposition")
+        return orig_publish(self, deposition_id)
+
+    def wrapped_get_doi(self, deposition_id):
+        calls.append("get_doi")
+        return orig_get_doi(self, deposition_id)
+
+    monkeypatch.setattr(ZenodoService, "create_new_deposition", wrapped_create)
+    monkeypatch.setattr(ZenodoService, "upload_file", wrapped_upload)
+    monkeypatch.setattr(ZenodoService, "publish_deposition", wrapped_publish)
+    monkeypatch.setattr(ZenodoService, "get_doi", wrapped_get_doi)
+    return calls
+
+
+def test_model_selection_full_session_lifecycle_across_published_datasets(test_client):
+    with test_client.application.app_context():
+        owner = UserRepository().create(email="lifecycle@example.com", password="pass")
+        ds1 = _make_dataset(owner.id, title="Published 1", doi="10.1234/life-1")
+        ds2 = _make_dataset(owner.id, title="Published 2", doi="10.1234/life-2")
+        ds3 = _make_dataset(owner.id, title="Published 3", doi="10.1234/life-3")
+        draft_none = _make_dataset(owner.id, title="Draft None", doi=None)
+        draft_blank = _make_dataset(owner.id, title="Draft Blank", doi="   ")
+
+        f1 = _attach_file(ds1, name="m1.uvl").id
+        f2 = _attach_file(ds2, name="m2.uvl").id
+        f3 = _attach_file(ds3, name="m3.uvl").id
+        u1 = _attach_file(draft_none, name="u1.uvl").id
+        u2 = _attach_file(draft_blank, name="u2.uvl").id
+
+    res = test_client.post(f"/dataset/selection/toggle/{f1}")
+    assert res.status_code == 200
+    assert res.get_json() == {
+        "status": "ok",
+        "hubfile_id": f1,
+        "selected": True,
+        "selected_ids": [f1],
+        "count": 1,
+    }
+
+    res = test_client.post(f"/dataset/selection/toggle/{f2}")
+    assert res.status_code == 200
+    assert res.get_json() == {
+        "status": "ok",
+        "hubfile_id": f2,
+        "selected": True,
+        "selected_ids": [f1, f2],
+        "count": 2,
+    }
+
+    res = test_client.post(f"/dataset/selection/toggle/{f1}")
+    assert res.status_code == 200
+    assert res.get_json() == {
+        "status": "ok",
+        "hubfile_id": f1,
+        "selected": False,
+        "selected_ids": [f2],
+        "count": 1,
+    }
+
+    res = test_client.post(f"/dataset/selection/toggle/{f1}")
+    assert res.status_code == 200
+    assert res.get_json() == {
+        "status": "ok",
+        "hubfile_id": f1,
+        "selected": True,
+        "selected_ids": [f2, f1],
+        "count": 2,
+    }
+
+    with test_client.session_transaction() as sess:
+        sess[SELECTED_MODELS_SESSION_KEY] = [f2, f1, f2, str(f1)]
+
+    res = test_client.post(f"/dataset/selection/toggle/{f3}")
+    assert res.status_code == 200
+    assert res.get_json() == {
+        "status": "ok",
+        "hubfile_id": f3,
+        "selected": True,
+        "selected_ids": [f2, f1, f3],
+        "count": 3,
+    }
+
+    for unpub_id in (u1, u2):
+        rejected = test_client.post(f"/dataset/selection/toggle/{unpub_id}")
+        assert rejected.status_code == 400
+        payload = rejected.get_json()
+        assert payload["status"] == "error"
+        assert payload["selected"] is False
+        assert payload["selected_ids"] == [f2, f1, f3]
+        assert payload["count"] == 3
+
+    with test_client.session_transaction() as sess:
+        assert sess[SELECTED_MODELS_SESSION_KEY] == [f2, f1, f3]
+
+    cleared = test_client.post("/dataset/selection/clear")
+    assert cleared.status_code == 200
+    assert cleared.get_json() == {"status": "ok", "selected_ids": [], "count": 0}
+    with test_client.session_transaction() as sess:
+        assert SELECTED_MODELS_SESSION_KEY not in sess
+
+
+def test_create_curated_dataset_from_two_published_datasets_copies_files_calls_fakenodo_and_renders_provenance(
+    test_client, monkeypatch, tmp_path
+):
+    _configure_fakenodo(test_client.application, monkeypatch, tmp_path)
+    zenodo_calls = _spy_zenodo_service(monkeypatch)
+    alpha_bytes = b"features\n\tAlpha\n"
+    beta_bytes = b"features\n\tBeta\n"
+
+    try:
+        with test_client.application.app_context():
+            owner1 = UserRepository().create(email="origin1@example.com", password="pass")
+            owner2 = UserRepository().create(email="origin2@example.com", password="pass")
+            ds1 = _make_dataset(owner1.id, title="Source Dataset One", doi="10.1234/origin-one")
+            ds2 = _make_dataset(owner2.id, title="Source Dataset Two", doi="10.1234/origin-two")
+            ds1_id = ds1.id
+            ds2_id = ds2.id
+            owner1_id = owner1.id
+            file1_id = _attach_physical_hubfile(ds1, tmp_path, name="alpha.uvl", content=alpha_bytes).id
+            file2_id = _attach_physical_hubfile(ds2, tmp_path, name="beta.uvl", content=beta_bytes).id
+
+        curator_id = _signup(test_client, email="curator-multi@example.com")
+
+        assert test_client.post(f"/dataset/selection/toggle/{file1_id}").status_code == 200
+        assert test_client.post(f"/dataset/selection/toggle/{file2_id}").status_code == 200
+
+        submit_res = test_client.post(
+            "/dataset/create-from-selection",
+            data={
+                "title": "Curated Two Sources",
+                "desc": "Combined from two published datasets",
+                "publication_type": "article",
+                "tags": "curated, provenance",
+                "authors-0-name": "Co Curator",
+                "authors-0-affiliation": "US",
+            },
+            follow_redirects=False,
+        )
+        assert submit_res.status_code == 302
+        assert "/doi/10.5072/zenodo.1/" in submit_res.headers["Location"]
+
+        with test_client.session_transaction() as sess:
+            assert SELECTED_MODELS_SESSION_KEY not in sess
+
+        with test_client.application.app_context():
+            curated_meta = DSMetaDataRepository().filter_by_doi("10.5072/zenodo.1")
+            assert curated_meta is not None
+            curated = curated_meta.data_set
+            assert curated is not None
+            assert curated.user_id == curator_id
+            assert curated.ds_meta_data.title == "Curated Two Sources"
+            assert curated.ds_meta_data.deposition_id == 1
+
+            curated_files = curated.files()
+            assert len(curated_files) == 2
+            by_name = {f.name: f for f in curated_files}
+            assert set(by_name) == {"alpha.uvl", "beta.uvl"}
+
+            alpha_copy = by_name["alpha.uvl"]
+            beta_copy = by_name["beta.uvl"]
+            alpha_copy_id = alpha_copy.id
+            beta_copy_id = beta_copy.id
+
+            expected_dir = tmp_path / "uploads" / f"user_{curator_id}" / f"dataset_{curated.id}"
+            hubfile_service = HubfileService()
+            alpha_path = Path(hubfile_service.get_path_by_hubfile(alpha_copy))
+            beta_path = Path(hubfile_service.get_path_by_hubfile(beta_copy))
+            assert alpha_path == expected_dir / "alpha.uvl"
+            assert beta_path == expected_dir / "beta.uvl"
+            assert alpha_path.read_bytes() == alpha_bytes
+            assert beta_path.read_bytes() == beta_bytes
+            assert alpha_copy.size == len(alpha_bytes)
+            assert beta_copy.size == len(beta_bytes)
+            assert alpha_copy.checksum == hashlib.md5(alpha_bytes).hexdigest()
+            assert beta_copy.checksum == hashlib.md5(beta_bytes).hexdigest()
+
+            # Mutating an original file must not affect the curated copy on disk.
+            src_alpha_path = tmp_path / "uploads" / f"user_{owner1_id}" / f"dataset_{ds1_id}" / "alpha.uvl"
+            src_alpha_path.write_bytes(b"mutated")
+            assert alpha_path.read_bytes() == alpha_bytes
+
+            assert alpha_copy.source_dataset_id == ds1_id
+            assert alpha_copy.source_doi == "10.1234/origin-one"
+            assert alpha_copy.source_dataset.id == ds1_id
+            assert alpha_copy.get_source_dataset_doi() == "10.1234/origin-one"
+            assert alpha_copy.get_source_doi_url() == "https://doi.org/10.1234/origin-one"
+
+            assert beta_copy.source_dataset_id == ds2_id
+            assert beta_copy.source_doi == "10.1234/origin-two"
+            assert beta_copy.source_dataset.id == ds2_id
+            assert beta_copy.get_source_dataset_doi() == "10.1234/origin-two"
+            assert beta_copy.get_source_doi_url() == "https://doi.org/10.1234/origin-two"
+
+        assert zenodo_calls == [
+            "create_new_deposition",
+            "upload_file:alpha.uvl",
+            "upload_file:beta.uvl",
+            "publish_deposition",
+            "get_doi",
+        ]
+        depositions = fakenodo_service.list_depositions()
+        assert len(depositions) == 1
+        assert depositions[0]["submitted"] is True
+        assert depositions[0]["doi"] == "10.5072/zenodo.1"
+        assert [entry["filename"] for entry in depositions[0]["files"]] == ["alpha.uvl", "beta.uvl"]
+
+        curated_page = test_client.get("/doi/10.5072/zenodo.1/")
+        curated_html = curated_page.get_data(as_text=True)
+        assert curated_page.status_code == 200
+        assert "Curated Two Sources" in curated_html
+        assert "alpha.uvl" in curated_html
+        assert "beta.uvl" in curated_html
+        assert f'data-file-id="{alpha_copy_id}"' in curated_html
+        assert f'data-file-id="{beta_copy_id}"' in curated_html
+        assert 'href="/doi/10.1234/origin-one/"' in curated_html
+        assert "Source Dataset One" in curated_html
+        assert 'href="https://doi.org/10.1234/origin-one"' in curated_html
+        assert "10.1234/origin-one" in curated_html
+        assert 'href="/doi/10.1234/origin-two/"' in curated_html
+        assert "Source Dataset Two" in curated_html
+        assert 'href="https://doi.org/10.1234/origin-two"' in curated_html
+        assert "10.1234/origin-two" in curated_html
+
+        origin1_page = test_client.get("/doi/10.1234/origin-one/")
+        assert origin1_page.status_code == 200
+        origin1_html = origin1_page.get_data(as_text=True)
+        assert "Source Dataset One" in origin1_html
+        assert "model-provenance" not in origin1_html
+
+        origin2_page = test_client.get("/doi/10.1234/origin-two/")
+        assert origin2_page.status_code == 200
+        origin2_html = origin2_page.get_data(as_text=True)
+        assert "Source Dataset Two" in origin2_html
+        assert "model-provenance" not in origin2_html
+    finally:
+        fakenodo_service.reset()
+
+
+def test_create_curated_dataset_with_colliding_filenames_preserves_both_files_and_provenance_in_html(
+    test_client, monkeypatch, tmp_path
+):
+    _configure_fakenodo(test_client.application, monkeypatch, tmp_path)
+    content_a = b"features\n\tVersionA\n"
+    content_b = b"features\n\tVersionB\n"
+
+    try:
+        with test_client.application.app_context():
+            owner1 = UserRepository().create(email="dup1@example.com", password="pass")
+            owner2 = UserRepository().create(email="dup2@example.com", password="pass")
+            ds1 = _make_dataset(owner1.id, title="Dup Source One", doi="10.1234/dup-one")
+            ds2 = _make_dataset(owner2.id, title="Dup Source Two", doi="10.1234/dup-two")
+            ds1_id = ds1.id
+            ds2_id = ds2.id
+            file1_id = _attach_physical_hubfile(ds1, tmp_path, name="shared.uvl", content=content_a).id
+            file2_id = _attach_physical_hubfile(ds2, tmp_path, name="shared.uvl", content=content_b).id
+
+        _signup(test_client, email="dup-curator@example.com")
+        assert test_client.post(f"/dataset/selection/toggle/{file1_id}").status_code == 200
+        assert test_client.post(f"/dataset/selection/toggle/{file2_id}").status_code == 200
+
+        submit_res = test_client.post(
+            "/dataset/create-from-selection",
+            data={"title": "Curated Collision", "desc": "Handles colliding names", "publication_type": "none"},
+            follow_redirects=False,
+        )
+        assert submit_res.status_code == 302
+        assert "/doi/10.5072/zenodo.1/" in submit_res.headers["Location"]
+
+        with test_client.application.app_context():
+            curated = DSMetaDataRepository().filter_by_doi("10.5072/zenodo.1").data_set
+            by_name = {f.name: f for f in curated.files()}
+            assert set(by_name) == {"shared.uvl", "shared (1).uvl"}
+
+            hubfile_service = HubfileService()
+            assert Path(hubfile_service.get_path_by_hubfile(by_name["shared.uvl"])).read_bytes() == content_a
+            assert Path(hubfile_service.get_path_by_hubfile(by_name["shared (1).uvl"])).read_bytes() == content_b
+            assert by_name["shared.uvl"].source_dataset_id == ds1_id
+            assert by_name["shared.uvl"].source_doi == "10.1234/dup-one"
+            assert by_name["shared (1).uvl"].source_dataset_id == ds2_id
+            assert by_name["shared (1).uvl"].source_doi == "10.1234/dup-two"
+
+        depositions = fakenodo_service.list_depositions()
+        assert [entry["filename"] for entry in depositions[0]["files"]] == ["shared.uvl", "shared (1).uvl"]
+
+        html = test_client.get("/doi/10.5072/zenodo.1/").get_data(as_text=True)
+        assert "shared.uvl" in html
+        assert "shared (1).uvl" in html
+        assert 'href="/doi/10.1234/dup-one/"' in html
+        assert "Dup Source One" in html
+        assert 'href="https://doi.org/10.1234/dup-one"' in html
+        assert 'href="/doi/10.1234/dup-two/"' in html
+        assert "Dup Source Two" in html
+        assert 'href="https://doi.org/10.1234/dup-two"' in html
+    finally:
+        fakenodo_service.reset()
+
+
+def test_curated_dataset_detail_page_renders_provenance_even_if_source_dataset_is_deleted(
+    test_client, monkeypatch, tmp_path
+):
+    _configure_fakenodo(test_client.application, monkeypatch, tmp_path)
+
+    try:
+        with test_client.application.app_context():
+            owner = UserRepository().create(email="ephemeral-owner@example.com", password="pass")
+            ds = _make_dataset(owner.id, title="Ephemeral Source", doi="10.1234/ephemeral-src")
+            ds_id = ds.id
+            file_id = _attach_physical_hubfile(ds, tmp_path, name="ephemeral.uvl", content=b"features\n\tE\n").id
+
+        _signup(test_client, email="ephemeral-curator@example.com")
+        assert test_client.post(f"/dataset/selection/toggle/{file_id}").status_code == 200
+
+        submit_res = test_client.post(
+            "/dataset/create-from-selection",
+            data={"title": "Curated Surviving DOI", "desc": "Survives source deletion", "publication_type": "none"},
+            follow_redirects=False,
+        )
+        assert submit_res.status_code == 302
+        assert "/doi/10.5072/zenodo.1/" in submit_res.headers["Location"]
+
+        with test_client.application.app_context():
+            source_dataset = DataSetRepository().get_by_id(ds_id)
+            db.session.delete(source_dataset)
+            db.session.commit()
+
+            curated = DSMetaDataRepository().filter_by_doi("10.5072/zenodo.1").data_set
+            curated_file = curated.files()[0]
+            assert curated_file.source_dataset_id is None
+            assert curated_file.source_doi == "10.1234/ephemeral-src"
+            assert curated_file.get_source_dataset_doi() == "10.1234/ephemeral-src"
+            assert curated_file.get_source_doi_url() == "https://doi.org/10.1234/ephemeral-src"
+
+        page = test_client.get("/doi/10.5072/zenodo.1/")
+        html = page.get_data(as_text=True)
+        assert page.status_code == 200
+        assert "model-provenance" in html
+        assert 'href="/doi/10.1234/ephemeral-src/"' in html
+        assert 'href="https://doi.org/10.1234/ephemeral-src"' in html
+        assert "10.1234/ephemeral-src" in html
+    finally:
+        fakenodo_service.reset()
+
+
+def test_negative_cases_reject_empty_selection_and_unpublished_models_without_side_effects(
+    test_client, monkeypatch, tmp_path
+):
+    _configure_fakenodo(test_client.application, monkeypatch, tmp_path)
+    zenodo_calls = _spy_zenodo_service(monkeypatch)
+
+    try:
+        with test_client.application.app_context():
+            owner = UserRepository().create(email="neg-owner@example.com", password="pass")
+            published = _make_dataset(owner.id, title="Published", doi="10.1234/neg-pub")
+            draft_none = _make_dataset(owner.id, title="Draft None", doi=None)
+            draft_blank = _make_dataset(owner.id, title="Draft Blank", doi="   ")
+            pub_file_id = _attach_physical_hubfile(published, tmp_path, name="pub.uvl", content=b"features\n\tPub\n").id
+            draft_none_file_id = _attach_physical_hubfile(
+                draft_none, tmp_path, name="draft1.uvl", content=b"features\n\tD1\n"
+            ).id
+            draft_blank_file_id = _attach_physical_hubfile(
+                draft_blank, tmp_path, name="draft2.uvl", content=b"features\n\tD2\n"
+            ).id
+            datasets_before = DataSetRepository().count()
+
+        curator_id = _signup(test_client, email="neg-curator@example.com")
+
+        # 1. Adding unpublished models via session toggle is rejected.
+        for unpub_id in (draft_none_file_id, draft_blank_file_id):
+            res = test_client.post(f"/dataset/selection/toggle/{unpub_id}")
+            assert res.status_code == 400
+            payload = res.get_json()
+            assert payload["status"] == "error"
+            assert payload["selected"] is False
+            assert payload["count"] == 0
+
+        with test_client.session_transaction() as sess:
+            assert SELECTED_MODELS_SESSION_KEY not in sess
+
+        # 2. Submitting creation form with empty selection is rejected.
+        empty_res = test_client.post(
+            "/dataset/create-from-selection",
+            data={"title": "Empty Curated", "desc": "Should fail", "publication_type": "none"},
+            follow_redirects=False,
+        )
+        assert empty_res.status_code == 400
+        assert "Debes seleccionar al menos un modelo publicado" in empty_res.get_data(as_text=True)
+
+        # 3. Submitting with only an unpublished model in session is rejected.
+        with test_client.session_transaction() as sess:
+            sess[SELECTED_MODELS_SESSION_KEY] = [draft_none_file_id]
+
+        only_unpub_res = test_client.post(
+            "/dataset/create-from-selection",
+            data={"title": "Draft Only Curated", "desc": "Should fail", "publication_type": "none"},
+            follow_redirects=False,
+        )
+        assert only_unpub_res.status_code == 400
+        assert "Debes seleccionar al menos un modelo publicado" in only_unpub_res.get_data(as_text=True)
+
+        # 4. Submitting with a mixed [published, unpublished] tampered session is rejected cleanly.
+        with test_client.session_transaction() as sess:
+            sess[SELECTED_MODELS_SESSION_KEY] = [pub_file_id, draft_none_file_id]
+
+        mixed_res = test_client.post(
+            "/dataset/create-from-selection",
+            data={"title": "Mixed Curated", "desc": "Should fail", "publication_type": "none"},
+            follow_redirects=False,
+        )
+        assert mixed_res.status_code == 400
+        assert "All selected models must belong to published datasets" in mixed_res.get_data(as_text=True)
+        with test_client.session_transaction() as sess:
+            assert sess[SELECTED_MODELS_SESSION_KEY] == [pub_file_id, draft_none_file_id]
+
+        with test_client.application.app_context():
+            assert DataSetRepository().count() == datasets_before
+
+        assert not (tmp_path / "uploads" / f"user_{curator_id}").exists()
+        assert zenodo_calls == []
+        assert fakenodo_service.list_depositions() == []
+    finally:
+        fakenodo_service.reset()
