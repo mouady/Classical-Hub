@@ -291,3 +291,104 @@ def test_summary_shows_the_two_factor_status(test_client):
     assert 'id="enable-two-factor"' in before
     assert '<span id="two-factor-status">Enabled</span>' in after
     assert 'id="enable-two-factor"' not in after
+
+
+DISABLE_URL = "/profile/2fa/disable"
+
+
+def enable_two_factor(test_client):
+    test_client.get(SETUP_URL)
+    secret = pending_secret(test_client)
+    response = test_client.post(SETUP_URL, data={"code": pyotp.TOTP(secret).now()})
+    codes = re.findall(r'class="recovery-code[^"]*">([0-9a-f]{5}-[0-9a-f]{5})<', response.get_data(as_text=True))
+    return secret, codes
+
+
+def test_two_factor_disable_requires_login(test_client):
+    response = test_client.get(DISABLE_URL, follow_redirects=False)
+    assert response.status_code in (302, 303)
+    assert "/login" in response.headers["Location"]
+
+
+def test_two_factor_disable_is_not_offered_without_two_factor(test_client):
+    signup(test_client, email="nodisable@example.com")
+
+    response = test_client.get(DISABLE_URL, follow_redirects=False)
+    summary = test_client.get("/profile/summary").get_data(as_text=True)
+
+    assert response.status_code in (302, 303)
+    assert "/profile/summary" in response.headers["Location"]
+    assert 'id="disable-two-factor"' not in summary
+
+
+def test_two_factor_disable_page_is_offered_with_two_factor(test_client):
+    signup(test_client, email="offerdisable@example.com")
+    enable_two_factor(test_client)
+
+    summary = test_client.get("/profile/summary").get_data(as_text=True)
+    page = test_client.get(DISABLE_URL)
+
+    assert 'id="disable-two-factor"' in summary
+    assert page.status_code == 200
+    assert "Authentication code or recovery code" in page.get_data(as_text=True)
+
+
+def test_two_factor_disable_with_a_valid_code(test_app, test_client):
+    signup(test_client, email="disable@example.com")
+    secret, _ = enable_two_factor(test_client)
+
+    response = test_client.post(DISABLE_URL, data={"code": pyotp.TOTP(secret).now()}, follow_redirects=True)
+
+    body = response.get_data(as_text=True)
+    assert response.request.path == "/profile/summary"
+    assert "Two-factor authentication has been disabled." in body
+    assert '<span id="two-factor-status">Disabled</span>' in body
+    assert 'id="enable-two-factor"' in body
+    assert stored_user(test_app, "disable@example.com") == (False, None, 0)
+
+
+def test_two_factor_disable_with_a_recovery_code(test_app, test_client):
+    signup(test_client, email="disablerecovery@example.com")
+    _, codes = enable_two_factor(test_client)
+
+    test_client.post(DISABLE_URL, data={"code": codes[0]})
+
+    assert stored_user(test_app, "disablerecovery@example.com") == (False, None, 0)
+
+
+def test_two_factor_disable_with_an_invalid_code_keeps_it(test_app, test_client):
+    signup(test_client, email="keep2fa@example.com")
+    secret, _ = enable_two_factor(test_client)
+
+    response = test_client.post(DISABLE_URL, data={"code": wrong_code(secret)})
+
+    assert response.status_code == 200
+    assert "Invalid code" in response.get_data(as_text=True)
+    assert stored_user(test_app, "keep2fa@example.com") == (True, secret, 10)
+
+
+def test_login_after_disabling_skips_the_second_step(test_client):
+    signup(test_client, email="relogin@example.com")
+    secret, _ = enable_two_factor(test_client)
+    test_client.post(DISABLE_URL, data={"code": pyotp.TOTP(secret).now()})
+    test_client.get("/logout")
+
+    response = test_client.post(
+        "/login", data={"email": "relogin@example.com", "password": "profilepass"}, follow_redirects=False
+    )
+
+    assert response.status_code in (302, 303)
+    assert "/login" not in response.headers["Location"]
+    assert test_client.get("/profile/summary", follow_redirects=False).status_code == 200
+
+
+def test_enabling_again_after_disabling_uses_a_new_secret(test_client):
+    signup(test_client, email="reenable@example.com")
+    old_secret, _ = enable_two_factor(test_client)
+    test_client.post(DISABLE_URL, data={"code": pyotp.TOTP(old_secret).now()})
+
+    test_client.get(SETUP_URL)
+
+    new_secret = pending_secret(test_client)
+    assert new_secret
+    assert new_secret != old_secret

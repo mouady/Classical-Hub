@@ -21,3 +21,8 @@ class UserProfileForm(FlaskForm):
 class TwoFactorSetupForm(FlaskForm):
     code = StringField("Authentication code", validators=[DataRequired(), Length(max=10)])
     submit = SubmitField("Enable two-factor authentication")
+
+
+class TwoFactorDisableForm(FlaskForm):
+    code = StringField("Authentication code or recovery code", validators=[DataRequired(), Length(max=20)])
+    submit = SubmitField("Disable two-factor authentication")

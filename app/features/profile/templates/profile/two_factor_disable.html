@@ -1,0 +1,49 @@
+{% extends "base_template.html" %}
+
+{% block title %}Two-factor authentication{% endblock %}
+
+{% block content %}
+
+<h1 class="h3 mb-3">Disable two-factor authentication</h1>
+
+{% include "_flash_messages.html" %}
+
+<div class="row">
+
+    <div class="col-12 col-lg-8 col-xl-6">
+
+        <div class="card shadow-sm">
+            <div class="card-body">
+
+                <p>
+                    Enter a code from your authenticator app or one of your recovery codes.
+                    Your account will then be protected by your password only, and your recovery codes will stop working.
+                </p>
+
+                <form method="POST" action="{{ url_for('profile.two_factor_disable') }}" novalidate>
+                    {{ form.hidden_tag() }}
+
+                    <div class="mb-3">
+                        {{ form.code.label(class="form-label") }}
+                        {{ form.code(class="form-control", placeholder="123456", autocomplete="one-time-code", autofocus=true) }}
+                        {% for error in form.code.errors %}
+                            <span style="color: red;">{{ error }}</span>
+                            <br>
+                        {% endfor %}
+                        {% if code_error %}
+                            <span id="two-factor-disable-error" style="color: red;">{{ code_error }}</span>
+                        {% endif %}
+                    </div>
+
+                    {{ form.submit(class="btn btn-danger") }}
+                    <a class="btn btn-link" href="{{ url_for('profile.my_profile') }}">Cancel</a>
+                </form>
+
+            </div>
+        </div>
+
+    </div>
+
+</div>
+
+{% endblock %}

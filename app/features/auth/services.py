@@ -249,3 +249,16 @@ class TwoFactorService(BaseService):
             return TwoFactorLoginResult.TOO_MANY_ATTEMPTS
         session_store[self.PENDING_LOGIN_SESSION_KEY] = {**pending, "attempts": attempts}
         return TwoFactorLoginResult.INVALID_CODE
+
+    def disable(self, user: User, code: str | None) -> bool:
+        if not user.two_factor_enabled or not self.verify_second_factor(user, code):
+            return False
+        try:
+            user.two_factor_enabled = False
+            user.totp_secret = None
+            user.recovery_codes.clear()
+            self.repository.session.commit()
+        except Exception:
+            self.repository.session.rollback()
+            raise
+        return True
