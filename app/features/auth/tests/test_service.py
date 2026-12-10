@@ -1,8 +1,10 @@
 """Service-level tests for auth — exercise services + repos with a real DB."""
 
+import pyotp
 import pytest
 
-from app.features.auth.services import AuthenticationService
+from app.features.auth.repositories import RecoveryCodeRepository
+from app.features.auth.services import AuthenticationService, TwoFactorService
 
 pytestmark = pytest.mark.service
 
@@ -24,3 +26,50 @@ def test_create_with_profile_persists_user(test_app):
         )
         assert user.id is not None
         assert service.is_email_available("bob@example.com") is False
+
+
+def _new_user(service, email):
+    return service.create_with_profile(email=email, password="pass1234", name="Ada", surname="Lovelace")
+
+
+def test_enable_two_factor_with_a_valid_code(test_app):
+    with test_app.app_context():
+        user = _new_user(AuthenticationService(), "enable2fa@example.com")
+        service = TwoFactorService()
+        secret = service.generate_secret()
+
+        codes = service.enable(user, secret, pyotp.TOTP(secret).now())
+
+        assert codes is not None and len(codes) == 10
+        assert user.two_factor_enabled is True
+        assert user.totp_secret == secret
+        stored = RecoveryCodeRepository().get_by_user(user.id)
+        assert len(stored) == 10
+        assert all(code.code_hash not in codes for code in stored)
+        assert all(any(rc.check_code(code) for rc in stored) for code in codes)
+
+
+def test_enable_two_factor_with_an_invalid_code_changes_nothing(test_app):
+    with test_app.app_context():
+        user = _new_user(AuthenticationService(), "wrong2fa@example.com")
+        service = TwoFactorService()
+        secret = service.generate_secret()
+        wrong = "000000" if pyotp.TOTP(secret).now() != "000000" else "111111"
+
+        assert service.enable(user, secret, wrong) is None
+        assert user.two_factor_enabled is False
+        assert user.totp_secret is None
+        assert RecoveryCodeRepository().get_by_user(user.id) == []
+
+
+def test_enable_two_factor_twice_keeps_the_first_secret(test_app):
+    with test_app.app_context():
+        user = _new_user(AuthenticationService(), "twice2fa@example.com")
+        service = TwoFactorService()
+        first = service.generate_secret()
+        service.enable(user, first, pyotp.TOTP(first).now())
+        second = service.generate_secret()
+
+        assert service.enable(user, second, pyotp.TOTP(second).now()) is None
+        assert user.totp_secret == first
+        assert len(RecoveryCodeRepository().get_by_user(user.id)) == 10
