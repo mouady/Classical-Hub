@@ -280,9 +280,8 @@ class DataSetService(BaseService):
                 author = self.author_repository.create(commit=False, ds_meta_data_id=dsmetadata.id, **author_data)
                 dsmetadata.authors.append(author)
 
-            dataset_type_name = (
-                getattr(getattr(form, "dataset_type", None), "data", None) or DEFAULT_DATASET_TYPE
-            ).strip().lower()
+            raw_type = getattr(getattr(form, "dataset_type", None), "data", None) or DEFAULT_DATASET_TYPE
+            dataset_type_name = raw_type.strip().lower()
             dataset = self.create(
                 commit=False,
                 user_id=current_user.id,

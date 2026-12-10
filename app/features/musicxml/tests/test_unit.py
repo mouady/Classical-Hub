@@ -65,8 +65,7 @@ def test_validate_rejects_wrong_root_element(tmp_path):
 def test_validate_rejects_schema_invalid_musicxml(tmp_path):
     invalid = tmp_path / "invalid.musicxml"
     invalid.write_text(
-        '<?xml version="1.0" encoding="UTF-8"?>'
-        '<score-partwise version="4.0"><unexpected-tag/></score-partwise>',
+        '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0"><unexpected-tag/></score-partwise>',
         encoding="utf-8",
     )
     errors = validate_musicxml_path(str(invalid))
