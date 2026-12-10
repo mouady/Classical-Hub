@@ -87,3 +87,26 @@ def test_generate_recovery_codes_returns_ten_distinct_codes():
     assert len(codes) == 10
     assert len(set(codes)) == 10
     assert all(re.fullmatch(r"[0-9a-f]{5}-[0-9a-f]{5}", code) for code in codes)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["a1b2c-3d4e5", "A1B2C-3D4E5", "a1b2c3d4e5", " a1b2c - 3d4e5 ", "A1B2C3D4E5\n"],
+)
+def test_normalize_recovery_code_accepts_common_variants(raw):
+    assert TwoFactorService.normalize_recovery_code(raw) == "a1b2c-3d4e5"
+
+
+@pytest.mark.parametrize("raw", [None, "", "123456", "a1b2c-3d4e", "g1b2c-3d4e5", "a1b2c--3d4e5"])
+def test_normalize_recovery_code_rejects_other_shapes(raw):
+    assert TwoFactorService.normalize_recovery_code(raw) is None
+
+
+@pytest.mark.parametrize("code", ["123456", " 123 456 "])
+def test_is_totp_code_recognises_six_digits(code):
+    assert TwoFactorService.is_totp_code(code) is True
+
+
+@pytest.mark.parametrize("code", [None, "", "12345", "1234567", "a1b2c-3d4e5", "a1b2c3d4e5"])
+def test_is_totp_code_rejects_recovery_codes_and_other_values(code):
+    assert TwoFactorService.is_totp_code(code) is False

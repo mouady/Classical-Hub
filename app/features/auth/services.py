@@ -1,6 +1,7 @@
 import os
 import re
 import secrets
+from datetime import datetime, timezone
 
 import pyotp
 import segno
@@ -149,3 +150,34 @@ class TwoFactorService(BaseService):
             self.repository.session.rollback()
             raise
         return recovery_codes
+
+    @staticmethod
+    def is_totp_code(code: str | None) -> bool:
+        return bool(code) and re.fullmatch(r"\d{6}", "".join(code.split())) is not None
+
+    @staticmethod
+    def normalize_recovery_code(code: str | None) -> str | None:
+        if not code:
+            return None
+        normalized = "".join(code.split()).lower()
+        if re.fullmatch(r"[0-9a-f]{10}", normalized):
+            normalized = f"{normalized[:5]}-{normalized[5:]}"
+        return normalized if re.fullmatch(r"[0-9a-f]{5}-[0-9a-f]{5}", normalized) else None
+
+    def use_recovery_code(self, user: User, code: str | None) -> bool:
+        normalized = self.normalize_recovery_code(code)
+        if normalized is None:
+            return False
+        for recovery_code in self.recovery_code_repository.get_unused_by_user(user.id):
+            if recovery_code.check_code(normalized):
+                recovery_code.used_at = datetime.now(timezone.utc)
+                self.repository.session.commit()
+                return True
+        return False
+
+    def verify_second_factor(self, user: User, code: str | None) -> bool:
+        if not user.two_factor_enabled:
+            return False
+        if self.is_totp_code(code):
+            return self.verify_code(user.totp_secret, code)
+        return self.use_recovery_code(user, code)

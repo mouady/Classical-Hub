@@ -3,7 +3,7 @@
 import pyotp
 import pytest
 
-from app.features.auth.repositories import RecoveryCodeRepository
+from app.features.auth.repositories import RecoveryCodeRepository, UserRepository
 from app.features.auth.services import AuthenticationService, TwoFactorService
 
 pytestmark = pytest.mark.service
@@ -73,3 +73,48 @@ def test_enable_two_factor_twice_keeps_the_first_secret(test_app):
         assert service.enable(user, second, pyotp.TOTP(second).now()) is None
         assert user.totp_secret == first
         assert len(RecoveryCodeRepository().get_by_user(user.id)) == 10
+
+
+def _stored_user(user_id):
+    return UserRepository().get_by_id(user_id)
+
+
+def test_recovery_code_works_once(test_app, user_with_2fa):
+    with test_app.app_context():
+        service = TwoFactorService()
+        user = _stored_user(user_with_2fa.id)
+        code = user_with_2fa.recovery_codes[0]
+
+        assert service.use_recovery_code(user, code.upper().replace("-", "")) is True
+        assert service.use_recovery_code(user, code) is False
+        unused = RecoveryCodeRepository().get_unused_by_user(user.id)
+        assert len(unused) == 9
+        used = [rc for rc in RecoveryCodeRepository().get_by_user(user.id) if rc.used_at is not None]
+        assert len(used) == 1 and used[0].check_code(code)
+
+
+def test_unknown_recovery_code_is_rejected(test_app, user_with_2fa):
+    with test_app.app_context():
+        user = _stored_user(user_with_2fa.id)
+        unknown = "fffff-fffff" if "fffff-fffff" not in user_with_2fa.recovery_codes else "eeeee-eeeee"
+
+        assert TwoFactorService().use_recovery_code(user, unknown) is False
+        assert TwoFactorService().use_recovery_code(user, "not-a-code") is False
+        assert len(RecoveryCodeRepository().get_unused_by_user(user.id)) == 10
+
+
+def test_verify_second_factor_accepts_totp_and_recovery_codes(test_app, user_with_2fa):
+    with test_app.app_context():
+        service = TwoFactorService()
+        user = _stored_user(user_with_2fa.id)
+
+        assert service.verify_second_factor(user, pyotp.TOTP(user_with_2fa.secret).now()) is True
+        assert service.verify_second_factor(user, user_with_2fa.recovery_codes[1]) is True
+        assert service.verify_second_factor(user, "") is False
+
+
+def test_verify_second_factor_rejects_users_without_two_factor(test_app):
+    with test_app.app_context():
+        user = _new_user(AuthenticationService(), "plain2fa@example.com")
+
+        assert TwoFactorService().verify_second_factor(user, "123456") is False
