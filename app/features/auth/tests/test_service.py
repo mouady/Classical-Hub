@@ -236,3 +236,40 @@ def test_complete_pending_login_with_a_recovery_code_spends_it(test_app, user_wi
 
         assert result is TwoFactorLoginResult.SUCCESS
         assert len(RecoveryCodeRepository().get_unused_by_user(user_with_2fa.id)) == 9
+
+
+def test_disable_two_factor_with_a_valid_code(test_app, user_with_2fa):
+    with test_app.app_context():
+        user = _stored_user(user_with_2fa.id)
+
+        assert TwoFactorService().disable(user, pyotp.TOTP(user_with_2fa.secret).now()) is True
+        assert user.two_factor_enabled is False
+        assert user.totp_secret is None
+        assert RecoveryCodeRepository().get_by_user(user.id) == []
+
+
+def test_disable_two_factor_with_a_recovery_code(test_app, user_with_2fa):
+    with test_app.app_context():
+        user = _stored_user(user_with_2fa.id)
+
+        assert TwoFactorService().disable(user, user_with_2fa.recovery_codes[3]) is True
+        assert user.two_factor_enabled is False
+        assert RecoveryCodeRepository().get_by_user(user.id) == []
+
+
+def test_disable_two_factor_with_an_invalid_code_keeps_it(test_app, user_with_2fa):
+    with test_app.app_context():
+        user = _stored_user(user_with_2fa.id)
+
+        assert TwoFactorService().disable(user, _wrong_totp(user_with_2fa.secret)) is False
+        assert user.two_factor_enabled is True
+        assert user.totp_secret == user_with_2fa.secret
+        assert len(RecoveryCodeRepository().get_unused_by_user(user.id)) == 10
+
+
+def test_disable_two_factor_for_a_user_without_it(test_app):
+    with test_app.app_context():
+        user = _new_user(AuthenticationService(), "nodisable@example.com")
+
+        assert TwoFactorService().disable(user, "123456") is False
+        assert user.two_factor_enabled is False

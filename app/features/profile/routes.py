@@ -4,7 +4,7 @@ from splent_framework.utils.form_helpers import form_error, form_success
 
 from app.features.auth.services import AuthenticationService, TwoFactorService
 from app.features.profile import profile_bp
-from app.features.profile.forms import TwoFactorSetupForm, UserProfileForm
+from app.features.profile.forms import TwoFactorDisableForm, TwoFactorSetupForm, UserProfileForm
 from app.features.profile.services import UserProfileService
 
 authentication_service = AuthenticationService()
@@ -94,3 +94,22 @@ def two_factor_setup():
             code_error=code_error,
         )
     )
+
+
+@profile_bp.route("/profile/2fa/disable", methods=["GET", "POST"])
+@login_required
+def two_factor_disable():
+    user = current_user._get_current_object()
+    if not user.two_factor_enabled:
+        flash("Two-factor authentication is not enabled.", "info")
+        return redirect(url_for("profile.my_profile"))
+
+    form = TwoFactorDisableForm()
+    code_error = None
+    if request.method == "POST" and form.validate_on_submit():
+        if two_factor_service.disable(user, form.code.data):
+            session.pop(TWO_FACTOR_SETUP_SESSION_KEY, None)
+            return form_success("profile.my_profile", "Two-factor authentication has been disabled.")
+        code_error = "Invalid code. Two-factor authentication is still enabled."
+
+    return render_template("profile/two_factor_disable.html", form=form, code_error=code_error)

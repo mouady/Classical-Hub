@@ -27,7 +27,11 @@
                 <p class="card-text h5"><i class="fa fa-shield"></i> <strong>Two-factor authentication:</strong>
                     <span id="two-factor-status">{{ "Enabled" if user.two_factor_enabled else "Disabled" }}</span>
                 </p>
-                {% if not user.two_factor_enabled %}
+                {% if user.two_factor_enabled %}
+                <a id="disable-two-factor" class="btn btn-outline-danger btn-sm" href="{{ url_for('profile.two_factor_disable') }}">
+                    Disable two-factor authentication
+                </a>
+                {% else %}
                 <a id="enable-two-factor" class="btn btn-primary btn-sm" href="{{ url_for('profile.two_factor_setup') }}">
                     Enable two-factor authentication
                 </a>
