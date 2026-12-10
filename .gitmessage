@@ -1,0 +1,6 @@
+
+# Escribe una sola línea con el formato tipo(ámbito): descripción.
+# El ámbito es opcional. Usa ! antes de los dos puntos si rompes la compatibilidad.
+# Ejemplos:
+# docs: documentar la gestión de incidencias (#15)
+# fix(dataset): conservar los metadatos al importar

@@ -63,3 +63,25 @@ El equipo ha optado por implementar **Fakenodo como una *feature* de desarrollo*
 - **Menor complejidad operativa y de infraestructura:** Evita añadir, construir y mantener un servicio adicional en `docker/docker-compose.dev.yml`, reduciendo el consumo de recursos en local y simplificando la configuración en el flujo de integración continua (CI).
 - **Coherencia con la arquitectura modular y *testing*:** Sigue el patrón estándar del proyecto basado en `splent_framework` y `rosemary`, lo que permite que sus rutas, servicios y pruebas (`app/features/fakenodo/tests`) se descubran y ejecuten directamente junto al resto de la suite en `pytest` (`testpaths = ["app/features", "tests"]`).
 - **Desacoplamiento mediante HTTP:** Aunque se ejecute en el mismo proceso Flask, la interacción se realiza vía REST apuntando `ZENODO_API_URL` al prefijo `/fakenodo/api/deposit/depositions`, por lo que el módulo `zenodo` sigue ejercitando peticiones HTTP reales sin acoplarse a la implementación del *mock*.
+
+## Enmienda sobre tipos y prioridades de las issues
+
+La [issue #15](https://github.com/mouady/Classical-Hub/issues/15) amplía el acuerdo de gestión de tareas e incidencias del [acta fundacional, apartado 4](ACTA_EGC_definitiva.pdf#page=2) y la enmienda sobre etiquetas del 19/11/2026. La clasificación se aplica a partir de la publicación de esta enmienda.
+
+| Tipo | Etiqueta | Cuándo se usa |
+| --- | --- | --- |
+| Tarea de desarrollo | `enhancement` | Para una funcionalidad, mejora o cambio planificado. La plantilla de desarrollo propone esta etiqueta. |
+| Incidencia | `bug` | Para un fallo con un comportamiento observado y otro esperado. La plantilla de incidencia propone esta etiqueta. |
+| Épica | `EPIC` | Para agrupar issues relacionadas que se pueden planificar y revisar por separado. |
+
+| Prioridad | Etiqueta | Cuándo se usa |
+| --- | --- | --- |
+| Alta | `prioridad:alta` | Bloquea una entrega, otra tarea o un uso esencial sin alternativa viable. |
+| Media | `prioridad:media` | Conviene resolverla en el ciclo de trabajo actual y se puede seguir trabajando mientras tanto. |
+| Baja | `prioridad:baja` | Se puede aplazar sin afectar a la entrega ni al uso habitual. |
+
+Al revisar una issue en **Backlog**, la persona responsable asigna un tipo y una prioridad según su impacto y urgencia. Si la issue agrupa otras tareas, asigna `EPIC` como tipo. Cuando cambia la urgencia, sustituye la prioridad anterior. En GitHub Projects, el campo **Labels** muestra las etiquetas de GitHub Issues y permite filtrar el tablero, por ejemplo con `label:bug label:"prioridad:alta"`. [Filtros de GitHub Projects](https://docs.github.com/en/issues/planning-and-tracking-with-projects/customizing-views-in-your-project/filtering-projects)
+
+### Plantilla de commit
+
+Activa la [plantilla de commit](../.gitmessage) desde la raíz de tu clon con `git config commit.template .gitmessage`. Al ejecutar `git commit` sin `-m`, el editor carga la plantilla. Escribe una sola línea con el formato de Conventional Commits 1.0.0, `tipo(ámbito): descripción`, con ámbito opcional y sin cuerpo ni pie. Puedes vincular la issue en esa línea, como en `docs: documentar la gestión de incidencias (#15)`. [Conventional Commits 1.0.0](https://www.conventionalcommits.org/es/v1.0.0/)
