@@ -646,8 +646,21 @@ class DataSetService(BaseService):
         return tmp_dir, zip_name
 
     def get_uvlhub_doi(self, dataset: DataSet) -> str:
-        domain = os.getenv("DOMAIN", "localhost")
-        return f"http://{domain}/doi/{dataset.ds_meta_data.dataset_doi}"
+        domain = os.getenv("DOMAIN", "localhost").strip().rstrip("/")
+        if not domain:
+            domain = "localhost"
+        if domain.startswith(("http://", "https://")):
+            return f"{domain}/doi/{dataset.ds_meta_data.dataset_doi}"
+
+        scheme = "http"
+        if has_request_context():
+            forwarded_proto = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
+            if request.is_secure or forwarded_proto == "https":
+                scheme = "https"
+        elif os.getenv("FLASK_ENV") == "production" and not domain.startswith(("localhost", "127.0.0.1")):
+            scheme = "https"
+
+        return f"{scheme}://{domain}/doi/{dataset.ds_meta_data.dataset_doi}"
 
 
 class AuthorService(BaseService):

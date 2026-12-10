@@ -17,7 +17,7 @@ PRODUCTION_URL = "https://zenodo.org/api/deposit/depositions"
 
 def _service(monkeypatch, **env):
     """Build a ZenodoService with a controlled environment."""
-    for key in ("FLASK_ENV", "ZENODO_API_URL", "ZENODO_ACCESS_TOKEN"):
+    for key in ("FLASK_ENV", "ZENODO_API_URL", "ZENODO_ACCESS_TOKEN", "FAKENODO_PRE_ENABLED", "PORT"):
         monkeypatch.delenv(key, raising=False)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
@@ -64,3 +64,16 @@ def test_missing_access_token_leaves_the_param_empty(monkeypatch):
     service = _service(monkeypatch, FLASK_ENV="development")
     assert service.ZENODO_ACCESS_TOKEN is None
     assert service.params == {"access_token": None}
+
+
+def test_fakenodo_pre_uses_default_render_port_when_port_unset(monkeypatch):
+    service = _service(monkeypatch, FLASK_ENV="production", FAKENODO_PRE_ENABLED="1")
+    assert service.ZENODO_API_URL == "http://127.0.0.1:10000/fakenodo/api/deposit/depositions"
+    assert service.params == {}
+    assert service.headers["Authorization"].startswith("Bearer ")
+    assert service.authorization_options == {"headers": {"Authorization": service.headers["Authorization"]}}
+
+
+def test_fakenodo_pre_uses_configured_port_from_environment(monkeypatch):
+    service = _service(monkeypatch, FLASK_ENV="production", FAKENODO_PRE_ENABLED="1", PORT="8080")
+    assert service.ZENODO_API_URL == "http://127.0.0.1:8080/fakenodo/api/deposit/depositions"

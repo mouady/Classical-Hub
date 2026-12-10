@@ -41,9 +41,9 @@ class ZenodoService(BaseService):
         self.params = {"access_token": self.ZENODO_ACCESS_TOKEN}
         self.authorization_options = {}
         if os.getenv("FAKENODO_PRE_ENABLED") == "1" and os.getenv("FLASK_ENV") == "production":
-            from app.features.fakenodo import PRE_API_AUTHORIZATION, PRE_API_URL
+            from app.features.fakenodo import PRE_API_AUTHORIZATION, get_pre_api_url
 
-            self.ZENODO_API_URL = PRE_API_URL
+            self.ZENODO_API_URL = get_pre_api_url()
             self.params = {}
             self.headers["Authorization"] = PRE_API_AUTHORIZATION
             self.authorization_options = {"headers": {"Authorization": PRE_API_AUTHORIZATION}}

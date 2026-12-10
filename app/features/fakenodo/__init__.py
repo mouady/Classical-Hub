@@ -1,3 +1,4 @@
+import os
 from secrets import randbelow, token_urlsafe
 
 from flask import Flask
@@ -5,8 +6,16 @@ from splent_framework.blueprints.base_blueprint import BaseBlueprint
 
 fakenodo_bp = BaseBlueprint("fakenodo", __name__, url_prefix="/fakenodo", template_folder="templates")
 
-PRE_API_URL = "http://127.0.0.1:80/fakenodo/api/deposit/depositions"
+DEFAULT_PRE_PORT = "10000"
 PRE_API_AUTHORIZATION = f"Bearer {token_urlsafe(32)}"
+
+
+def get_pre_api_url() -> str:
+    port = os.getenv("PORT", DEFAULT_PRE_PORT).strip() or DEFAULT_PRE_PORT
+    return f"http://127.0.0.1:{port}/fakenodo/api/deposit/depositions"
+
+
+PRE_API_URL = get_pre_api_url()
 
 
 def init_feature(app: Flask) -> None:
