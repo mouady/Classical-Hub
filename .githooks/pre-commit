@@ -1,0 +1,32 @@
+#!/usr/bin/env python
+import os
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+staged_paths = subprocess.check_output(
+    ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z", "--", "*.py"]
+)
+if not staged_paths:
+    sys.exit(0)
+
+paths = [os.fsdecode(path) for path in staged_paths.rstrip(b"\0").split(b"\0")]
+checks = (
+    ("flake8",),
+    ("black", "--check"),
+    ("isort", "--check-only"),
+)
+
+# Use the index for both the sources and the check configuration.
+with TemporaryDirectory(prefix="classical-hub-pre-commit-") as snapshot:
+    prefix = snapshot.replace(os.sep, "/") + "/"
+    subprocess.run(
+        ["git", "checkout-index", f"--prefix={prefix}", "--stdin", "-z"],
+        input=b"pyproject.toml\0" + staged_paths,
+        check=True,
+    )
+    results = [subprocess.run([sys.executable, "-m", *check, "--", *paths], cwd=snapshot) for check in checks]
+
+if any(result.returncode for result in results):
+    print("pre-commit: revisa los errores indicados y vuelve a preparar los archivos corregidos.", file=sys.stderr)
+    sys.exit(1)

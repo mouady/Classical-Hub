@@ -18,6 +18,10 @@ on:
       - 'refactor/**'
       - 'test/**'
       - 'fix/**'
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   pytest:
@@ -56,6 +60,8 @@ jobs:
       # Step 1: Checkout the repository code
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
 
       # Step 2: Set up Python environment (version 3.13 — splent_framework requires it)
       - name: Set up Python
@@ -70,6 +76,12 @@ jobs:
           pip install -r requirements.txt
           pip install -e ./rosemary
 
-      # Step 4: Run the pytest test suite (ignoring Selenium tests)
-      - name: Run Tests
-        run: pytest app/features/ --ignore-glob='*selenium*'
+      - name: Run tests with coverage
+        run: pytest --ignore-glob='*selenium*' --cov=app --cov-branch --cov-report=term-missing --cov-report=xml:coverage.xml
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-coverage
+          path: coverage.xml
+          if-no-files-found: error

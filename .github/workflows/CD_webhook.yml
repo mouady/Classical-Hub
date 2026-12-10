@@ -8,25 +8,35 @@ name: Deploy on Webhook
 
 on:
   workflow_run:
-    # Trigger this workflow only after "Pytest" completes
-    workflows: 
+    workflows:
       - "Pytest"
+    branches:
+      - main
     types:
       - completed
 
+permissions:
+  contents: read
+
 jobs:
   deploy:
-    # Run deployment only if the tests succeeded AND we're on the main branch
-    if: github.event.workflow_run.conclusion == 'success' && github.ref == 'refs/heads/main'
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
 
     steps:
       # Step: Trigger the external deployment webhook
       - name: Trigger Deployment Webhook
         env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
           WEBHOOK_DOMAIN: ${{ secrets.WEBHOOK_DOMAIN }}
           WEBHOOK_TOKEN: ${{ secrets.WEBHOOK_TOKEN }}
         run: |
-          curl -X POST \
-            https://${{ secrets.WEBHOOK_DOMAIN }}/webhook/deploy \
-            -H "Authorization: Bearer ${{ secrets.WEBHOOK_TOKEN }}"
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [ "$main_sha" != "$TESTED_SHA" ]; then
+            echo 'main has advanced since Pytest ran. Skipping this deployment.'
+            exit 0
+          fi
+          curl --fail --silent --show-error -X POST \
+            "https://$WEBHOOK_DOMAIN/webhook/deploy" \
+            -H "Authorization: Bearer $WEBHOOK_TOKEN"
