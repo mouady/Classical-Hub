@@ -1,0 +1,45 @@
+{% extends "base_template.html" %}
+
+{% block title %}Two-factor authentication{% endblock %}
+
+{% block content %}
+
+<h1 class="h2 mb-3"><b>Two-factor authentication</b></h1>
+
+{% include "_flash_messages.html" %}
+
+<div class="row">
+    <div class="col-12">
+
+        <form action="{{ url_for('auth.login_two_factor') }}" method="post" novalidate>
+            {{ form.hidden_tag() }}
+
+            <div class="row">
+                <div class="col-md-6 col-lg-6 col-xs-12">
+                    <p>Enter the code shown by your authenticator app, or one of your recovery codes.</p>
+                    <div class="mb-3">
+                        {{ form.code.label(class="form-label") }}
+                        {{ form.code(class="form-control", placeholder="123456", autocomplete="one-time-code", autofocus=true) }}
+                        {% for error in form.code.errors %}
+                        <span style="color: red;">{{ error }}</span>
+                        {% endfor %}
+                        {% if code_error %}
+                        <span id="two-factor-login-error" style="color: red;">{{ code_error }}</span>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            <div class="row">
+                <div class="col-lg-6 col-12">
+                    {{ form.submit(class="btn btn-primary") }}
+                    <a class="btn btn-link" href="{{ url_for('auth.login') }}">Back to login</a>
+                </div>
+            </div>
+
+        </form>
+
+    </div>
+</div>
+
+{% endblock %}

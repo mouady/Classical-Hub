@@ -16,3 +16,8 @@ class LoginForm(FlaskForm):
     password = PasswordField("Password", validators=[DataRequired()])
     remember_me = BooleanField("Remember me")
     submit = SubmitField("Login")
+
+
+class TwoFactorLoginForm(FlaskForm):
+    code = StringField("Authentication code or recovery code", validators=[DataRequired(), Length(max=20)])
+    submit = SubmitField("Verify")
