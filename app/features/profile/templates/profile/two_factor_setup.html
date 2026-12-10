@@ -1,0 +1,60 @@
+{% extends "base_template.html" %}
+
+{% block title %}Two-factor authentication{% endblock %}
+
+{% block content %}
+
+<h1 class="h3 mb-3">Enable two-factor authentication</h1>
+
+{% include "profile/_flash_messages.html" %}
+
+<div class="row">
+
+    <div class="col-12 col-lg-8 col-xl-6">
+
+        <div class="card shadow-sm">
+            <div class="card-body">
+
+                <h5 class="card-title">1. Scan the QR code</h5>
+                <p>
+                    Open an authenticator app, such as Google Authenticator, Aegis or Microsoft Authenticator,
+                    and scan this code.
+                </p>
+
+                <div class="text-center mb-3">
+                    <img id="two-factor-qr" src="{{ qr_code }}" alt="QR code to set up two-factor authentication">
+                </div>
+
+                <p class="mb-1">If you cannot scan it, enter this key in the app instead:</p>
+                <p><code id="two-factor-secret" class="fs-5">{{ formatted_secret }}</code></p>
+
+                <h5 class="card-title mt-4">2. Enter the code shown by the app</h5>
+
+                <form method="POST" action="{{ url_for('profile.two_factor_setup') }}" novalidate>
+                    {{ form.hidden_tag() }}
+
+                    <div class="mb-3">
+                        {{ form.code.label(class="form-label") }}
+                        {{ form.code(class="form-control", placeholder="123456", autocomplete="one-time-code",
+                        inputmode="numeric", autofocus=true) }}
+                        {% for error in form.code.errors %}
+                            <span style="color: red;">{{ error }}</span>
+                            <br>
+                        {% endfor %}
+                        {% if code_error %}
+                            <span id="two-factor-code-error" style="color: red;">{{ code_error }}</span>
+                        {% endif %}
+                    </div>
+
+                    {{ form.submit(class="btn btn-primary") }}
+                    <a class="btn btn-link" href="{{ url_for('profile.my_profile') }}">Cancel</a>
+                </form>
+
+            </div>
+        </div>
+
+    </div>
+
+</div>
+
+{% endblock %}

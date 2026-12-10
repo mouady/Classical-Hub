@@ -101,7 +101,7 @@ class TwoFactorService(BaseService):
     @staticmethod
     def qr_data_uri(uri: str) -> str:
         """Render *uri* as a QR code in an SVG ``data:`` URI, ready for an ``<img src>``."""
-        return segno.make(uri, error="m").svg_data_uri(scale=5, border=2)
+        return segno.make(uri, error="m").svg_data_uri(scale=5, border=2, light="white")
 
     @staticmethod
     def format_secret(secret: str) -> str:

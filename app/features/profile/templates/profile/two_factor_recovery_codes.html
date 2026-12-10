@@ -1,0 +1,51 @@
+{% extends "base_template.html" %}
+
+{% block title %}Recovery codes{% endblock %}
+
+{% block content %}
+
+<h1 class="h3 mb-3">Two-factor authentication is enabled</h1>
+
+<div class="row">
+
+    <div class="col-12 col-lg-8 col-xl-6">
+
+        <div class="alert alert-warning" role="alert">
+            <div class="alert-message">
+                <strong>Save these recovery codes now.</strong>
+                Each one lets you sign in once if you lose access to your authenticator app.
+                They will not be shown again.
+            </div>
+        </div>
+
+        <div class="card shadow-sm">
+            <div class="card-body">
+
+                <ul id="recovery-codes" class="list-unstyled row mb-3">
+                    {% for code in recovery_codes %}
+                        <li class="col-6 mb-2"><code class="recovery-code fs-5">{{ code }}</code></li>
+                    {% endfor %}
+                </ul>
+
+                <button type="button" id="copy-recovery-codes" class="btn btn-outline-secondary">Copy codes</button>
+                <a class="btn btn-primary" href="{{ url_for('profile.my_profile') }}">I have saved my codes</a>
+
+            </div>
+        </div>
+
+    </div>
+
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+    document.getElementById('copy-recovery-codes').addEventListener('click', function () {
+        const codes = Array.from(document.querySelectorAll('#recovery-codes .recovery-code'))
+            .map(function (element) { return element.textContent.trim(); })
+            .join('\n');
+        navigator.clipboard.writeText(codes).then(() => { this.textContent = 'Copied'; });
+    });
+</script>
+{% endblock %}

@@ -16,3 +16,8 @@ class UserProfileForm(FlaskForm):
     )
     affiliation = StringField("Affiliation", validators=[Optional(), Length(min=5, max=100)])
     submit = SubmitField("Save profile")
+
+
+class TwoFactorSetupForm(FlaskForm):
+    code = StringField("Authentication code", validators=[DataRequired(), Length(max=10)])
+    submit = SubmitField("Enable two-factor authentication")
