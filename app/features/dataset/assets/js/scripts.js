@@ -82,12 +82,26 @@ var currentId = 0;
         }
 
 
+        function getNextDatasetAuthorIndex() {
+            const authorsContainer = document.getElementById('authors');
+            if (!authorsContainer) return amount_authors++;
+            let maxIndex = -1;
+            authorsContainer.querySelectorAll('input[name^="authors-"]').forEach((input) => {
+                const match = input.name.match(/^authors-(\d+)-/);
+                if (match) {
+                    maxIndex = Math.max(maxIndex, parseInt(match[1], 10));
+                }
+            });
+            amount_authors = Math.max(amount_authors, maxIndex + 1);
+            return amount_authors++;
+        }
+
         // Guarded: the asset registry serves this file on every page, and the
-        // upload form only exists on /dataset/upload.
+        // upload form only exists on /dataset/upload and /dataset/create-from-selection.
         if (document.getElementById('add_author')) {
             document.getElementById('add_author').addEventListener('click', function () {
                 let authors = document.getElementById('authors');
-                let newAuthor = createAuthorBlock(amount_authors++, "");
+                let newAuthor = createAuthorBlock(getNextDatasetAuthorIndex(), "");
                 authors.appendChild(newAuthor);
             });
         }
@@ -103,6 +117,12 @@ var currentId = 0;
                 let newAuthor = createAuthorBlock(amount_authors, `feature_models-${id}-`);
                 authors.appendChild(newAuthor);
 
+            } else if (event.target && event.target.classList.contains('remove-author-btn')) {
+                event.preventDefault();
+                const authorBlock = event.target.closest('.author');
+                if (authorBlock) {
+                    authorBlock.remove();
+                }
             }
         });
 
@@ -245,3 +265,178 @@ var currentId = 0;
             let orcidRegex = /^\d{4}-\d{4}-\d{4}-\d{4}$/;
             return orcidRegex.test(orcid);
         }
+
+        function setSelectionFeedback(message) {
+            const feedbackEl = document.getElementById('selection-feedback');
+            if (!feedbackEl) return;
+            if (message) {
+                feedbackEl.textContent = message;
+                feedbackEl.style.display = 'block';
+            } else {
+                feedbackEl.textContent = '';
+                feedbackEl.style.display = 'none';
+            }
+        }
+
+        function updateSelectionUI(count) {
+            const safeCount = Math.max(0, Number(count) || 0);
+            document.querySelectorAll('[data-selection-count]').forEach((el) => {
+                el.textContent = String(safeCount);
+            });
+
+            const createBtn = document.getElementById('create-curated-dataset-btn');
+            if (createBtn) {
+                createBtn.disabled = safeCount === 0;
+                createBtn.setAttribute('aria-disabled', safeCount === 0 ? 'true' : 'false');
+            }
+
+            const clearBtn = document.getElementById('clear-selection-btn');
+            if (clearBtn) {
+                clearBtn.style.display = safeCount === 0 ? 'none' : 'inline-block';
+            }
+
+            const emptyHint = document.getElementById('selection-empty-hint');
+            if (emptyHint) {
+                emptyHint.style.display = safeCount === 0 ? 'block' : 'none';
+            }
+
+            const submitBtn = document.getElementById('create-curated-submit');
+            if (submitBtn) {
+                submitBtn.disabled = safeCount === 0;
+                submitBtn.setAttribute('aria-disabled', safeCount === 0 ? 'true' : 'false');
+            }
+
+            const emptyAlert = document.getElementById('empty-selection-alert');
+            if (emptyAlert) {
+                emptyAlert.style.display = safeCount === 0 ? 'block' : 'none';
+            }
+
+            const selectedList = document.getElementById('selected-models-list');
+            if (selectedList) {
+                selectedList.style.display = safeCount === 0 ? 'none' : 'block';
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', function () {
+            document.querySelectorAll('.model-selection-checkbox').forEach((checkbox) => {
+                checkbox.addEventListener('change', async function () {
+                    const hubfileId = checkbox.dataset.hubfileId;
+                    if (!hubfileId) return;
+
+                    const previousChecked = !checkbox.checked;
+                    checkbox.disabled = true;
+                    setSelectionFeedback('');
+
+                    try {
+                        const response = await fetch(`/dataset/selection/toggle/${hubfileId}`, {
+                            method: 'POST',
+                            headers: { Accept: 'application/json' },
+                        });
+                        const data = await response.json();
+                        if (!response.ok || data.status !== 'ok') {
+                            checkbox.checked = previousChecked;
+                            setSelectionFeedback(data.message || 'No se pudo actualizar la selección.');
+                            return;
+                        }
+                        checkbox.checked = Boolean(data.selected);
+                        updateSelectionUI(data.count);
+                    } catch (error) {
+                        checkbox.checked = previousChecked;
+                        setSelectionFeedback('Error de conexión al actualizar la selección.');
+                    } finally {
+                        checkbox.disabled = false;
+                    }
+                });
+            });
+
+            const createCuratedBtn = document.getElementById('create-curated-dataset-btn');
+            if (createCuratedBtn) {
+                createCuratedBtn.addEventListener('click', function () {
+                    if (createCuratedBtn.disabled) return;
+                    const targetUrl = createCuratedBtn.dataset.createUrl;
+                    if (targetUrl) {
+                        window.location.href = targetUrl;
+                    }
+                });
+            }
+
+            const clearSelectionBtn = document.getElementById('clear-selection-btn');
+            if (clearSelectionBtn) {
+                clearSelectionBtn.addEventListener('click', async function () {
+                    clearSelectionBtn.disabled = true;
+                    setSelectionFeedback('');
+                    try {
+                        const response = await fetch('/dataset/selection/clear', {
+                            method: 'POST',
+                            headers: { Accept: 'application/json' },
+                        });
+                        const data = await response.json();
+                        if (!response.ok || data.status !== 'ok') {
+                            setSelectionFeedback(data.message || 'No se pudo limpiar la selección.');
+                            return;
+                        }
+                        document.querySelectorAll('.model-selection-checkbox').forEach((cb) => {
+                            cb.checked = false;
+                        });
+                        updateSelectionUI(data.count);
+                    } catch (error) {
+                        setSelectionFeedback('Error de conexión al limpiar la selección.');
+                    } finally {
+                        clearSelectionBtn.disabled = false;
+                    }
+                });
+            }
+
+            document.querySelectorAll('.remove-selected-model-btn').forEach((button) => {
+                button.addEventListener('click', async function () {
+                    const hubfileId = button.dataset.hubfileId;
+                    if (!hubfileId) return;
+
+                    button.disabled = true;
+                    setSelectionFeedback('');
+                    try {
+                        const response = await fetch(`/dataset/selection/toggle/${hubfileId}`, {
+                            method: 'POST',
+                            headers: { Accept: 'application/json' },
+                        });
+                        const data = await response.json();
+                        if (!response.ok || data.status !== 'ok') {
+                            button.disabled = false;
+                            setSelectionFeedback(data.message || 'No se pudo retirar el modelo seleccionado.');
+                            return;
+                        }
+                        if (!data.selected) {
+                            const item = button.closest('.selected-model-item');
+                            if (item) {
+                                item.remove();
+                            }
+                        }
+                        updateSelectionUI(data.count);
+                    } catch (error) {
+                        button.disabled = false;
+                        setSelectionFeedback('Error de conexión al retirar el modelo.');
+                    }
+                });
+            });
+
+            const curatedForm = document.getElementById('curated_dataset_form');
+            if (curatedForm) {
+                curatedForm.addEventListener('submit', function (event) {
+                    const remainingItems = document.querySelectorAll('.selected-model-item').length;
+                    if (remainingItems === 0) {
+                        event.preventDefault();
+                        updateSelectionUI(0);
+                        setSelectionFeedback('Debes seleccionar al menos un modelo publicado antes de crear un dataset curado.');
+                        return;
+                    }
+                    const submitBtn = document.getElementById('create-curated-submit');
+                    const loadingEl = document.getElementById('curated-loading');
+                    if (submitBtn) {
+                        submitBtn.disabled = true;
+                    }
+                    if (loadingEl) {
+                        loadingEl.style.display = 'block';
+                    }
+                });
+            }
+        });

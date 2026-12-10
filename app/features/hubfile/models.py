@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from typing import Optional
 
 from flask import request
 
@@ -46,6 +47,29 @@ class Hubfile(db.Model):
         from app.features.hubfile.services import HubfileService
 
         return HubfileService().get_path_by_hubfile(self)
+
+    def get_source_doi_url(self) -> Optional[str]:
+        """Return a resolvable URL for ``source_doi`` if present."""
+        if not isinstance(self.source_doi, str):
+            return None
+        cleaned = self.source_doi.strip()
+        if not cleaned:
+            return None
+        if cleaned.startswith(("http://", "https://")):
+            return cleaned
+        return f"https://doi.org/{cleaned}"
+
+    def get_source_dataset_doi(self) -> Optional[str]:
+        """Return the hub DOI identifier for the original dataset when available."""
+        source_meta = getattr(self.source_dataset, "ds_meta_data", None) if self.source_dataset else None
+        dataset_doi = getattr(source_meta, "dataset_doi", None)
+        if isinstance(dataset_doi, str) and dataset_doi.strip():
+            return dataset_doi.strip()
+        if isinstance(self.source_doi, str):
+            cleaned = self.source_doi.strip()
+            if cleaned and not cleaned.startswith(("http://", "https://")):
+                return cleaned
+        return None
 
     def to_dict(self):
         return {

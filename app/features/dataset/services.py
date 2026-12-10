@@ -837,3 +837,37 @@ class ModelSelectionService:
         if hasattr(session_store, "modified"):
             session_store.modified = True
         return {"status": "ok", "code": 200, "selected_ids": [], "count": 0}
+
+    def get_selected_models(self, session_store) -> list[dict]:
+        """Return display details for published models currently selected in session."""
+        selected_models: list[dict] = []
+        size_service = SizeService()
+
+        for hubfile_id in self.get_selected_ids(session_store):
+            hubfile = self.hubfile_repository.get_by_id(hubfile_id)
+            if hubfile is None:
+                continue
+
+            source_dataset = self.hubfile_repository.get_dataset_by_hubfile(hubfile)
+            source_meta = getattr(source_dataset, "ds_meta_data", None) if source_dataset else None
+            source_doi = (getattr(source_meta, "dataset_doi", None) or "").strip()
+            if not source_dataset or not source_doi:
+                continue
+
+            formatted_size = (
+                hubfile.get_formatted_size()
+                if callable(getattr(hubfile, "get_formatted_size", None))
+                else size_service.get_human_readable_size(getattr(hubfile, "size", 0) or 0)
+            )
+            selected_models.append(
+                {
+                    "hubfile_id": hubfile.id,
+                    "name": hubfile.name,
+                    "formatted_size": formatted_size,
+                    "source_dataset_id": getattr(source_dataset, "id", None),
+                    "source_dataset_title": getattr(source_meta, "title", None) or source_doi,
+                    "source_doi": source_doi,
+                }
+            )
+
+        return selected_models

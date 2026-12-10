@@ -18,14 +18,46 @@
 
 {% block content %}
 
-<div class="row mb-3">
+<div class="row mb-3 align-items-start">
 
-    <div class="col-6">
+    <div class="col-md-6 col-12 mb-2 mb-md-0">
         <a href="/explore" class="btn btn-primary btn-sm" id="search" style="border-radius: 5px;">
             <i data-feather="search" class="center-button-icon"></i>
             Explore more datasets
         </a>
     </div>
+
+    {% if current_user.is_authenticated and dataset.ds_meta_data.dataset_doi %}
+    <div class="col-md-6 col-12 text-md-end">
+        <button
+            type="button"
+            id="create-curated-dataset-btn"
+            class="btn btn-success btn-sm"
+            data-create-url="{{ url_for('dataset.create_from_selection') }}"
+            style="border-radius: 5px;"
+            {% if selected_models_count == 0 %}disabled aria-disabled="true" title="Selecciona al menos un modelo publicado para crear un dataset curado"{% endif %}
+        >
+            <i data-feather="layers" class="center-button-icon"></i>
+            Crear dataset con seleccionados (<span data-selection-count>{{ selected_models_count }}</span>)
+        </button>
+        <button
+            type="button"
+            id="clear-selection-btn"
+            class="btn btn-outline-secondary btn-sm ms-1"
+            style="border-radius: 5px;{% if selected_models_count == 0 %} display: none;{% endif %}"
+        >
+            Limpiar selección
+        </button>
+        <div
+            id="selection-empty-hint"
+            class="small text-muted mt-1"
+            {% if selected_models_count > 0 %}style="display: none;"{% endif %}
+        >
+            Marca al menos un modelo publicado para habilitar la creación de un dataset curado.
+        </div>
+        <div id="selection-feedback" class="small text-danger mt-1" style="display: none;" role="alert"></div>
+    </div>
+    {% endif %}
 
 </div>
 
@@ -256,7 +288,50 @@
 
                                 
                             </div>
-                            <div class="col-12 text-end" >
+                            {% if file.source_dataset or file.source_doi %}
+                                {% set origin_doi = file.get_source_dataset_doi() %}
+                                {% set origin_doi_url = file.get_source_doi_url() %}
+                                <div class="col-12 mt-2 pt-2 border-top small text-muted model-provenance" data-file-id="{{ file.id }}">
+                                    <div>
+                                        <strong>Dataset original:</strong>
+                                        {% if origin_doi %}
+                                            <a href="{{ url_for('dataset.subdomain_index', doi=origin_doi) }}" class="source-dataset-link">
+                                                {{ file.source_dataset.ds_meta_data.title if file.source_dataset and file.source_dataset.ds_meta_data else origin_doi }}
+                                            </a>
+                                        {% elif file.source_dataset and file.source_dataset.ds_meta_data %}
+                                            <span>{{ file.source_dataset.ds_meta_data.title }}</span>
+                                        {% else %}
+                                            <span>Origen no disponible</span>
+                                        {% endif %}
+                                    </div>
+                                    {% if file.source_doi %}
+                                    <div>
+                                        <strong>DOI original:</strong>
+                                        {% if origin_doi_url %}
+                                            <a href="{{ origin_doi_url }}" target="_blank" rel="noopener noreferrer" class="source-doi-link">{{ file.source_doi }}</a>
+                                        {% else %}
+                                            <span>{{ file.source_doi }}</span>
+                                        {% endif %}
+                                    </div>
+                                    {% endif %}
+                                </div>
+                            {% endif %}
+                            <div class="col-12 mt-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                {% if current_user.is_authenticated and dataset.ds_meta_data.dataset_doi %}
+                                <div class="form-check m-0">
+                                    <input
+                                        type="checkbox"
+                                        class="form-check-input model-selection-checkbox"
+                                        id="select_model_{{ file.id }}"
+                                        data-hubfile-id="{{ file.id }}"
+                                        {% if file.id in selected_model_ids %}checked{% endif %}
+                                    >
+                                    <label class="form-check-label small" for="select_model_{{ file.id }}">
+                                        Seleccionar
+                                    </label>
+                                </div>
+                                {% endif %}
+                                <div class="ms-auto text-end">
 
                                 <button onclick="viewFile('{{ file.id }}')" class="btn btn-outline-secondary btn-sm" style="border-radius: 5px;">
                                     <i data-feather="eye"></i> View
@@ -303,9 +378,7 @@
                                         </li>
                                     </ul>
                                 </div>
-                                
-                                
-
+                                </div>
                             </div>
                         </div>
                     </div>

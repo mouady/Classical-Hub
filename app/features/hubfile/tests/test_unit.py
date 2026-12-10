@@ -1,6 +1,7 @@
 """Unit tests for the hubfile feature — pure logic, no Flask app, no DB."""
 
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -87,3 +88,38 @@ def test_hubfile_table_schema_defines_nullable_provenance_columns_and_fk():
     source_doi_col = columns["source_doi"]
     assert source_doi_col.nullable is True
     assert source_doi_col.type.length == 120
+
+
+def test_get_source_doi_url_formats_bare_dois_and_preserves_urls():
+    assert Hubfile(name="a.uvl", checksum="x", size=1, feature_model_id=1).get_source_doi_url() is None
+    empty_doi = Hubfile(name="a.uvl", checksum="x", size=1, feature_model_id=1, source_doi="   ")
+    assert empty_doi.get_source_doi_url() is None
+
+    bare = Hubfile(name="a.uvl", checksum="x", size=1, feature_model_id=1, source_doi=" 10.1234/src ")
+    assert bare.get_source_doi_url() == "https://doi.org/10.1234/src"
+
+    full_url = Hubfile(
+        name="b.uvl",
+        checksum="x",
+        size=1,
+        feature_model_id=1,
+        source_doi="https://doi.org/10.1234/full",
+    )
+    assert full_url.get_source_doi_url() == "https://doi.org/10.1234/full"
+
+
+def test_get_source_dataset_doi_prefers_related_dataset_and_falls_back_to_bare_doi():
+    linked = SimpleNamespace(
+        source_dataset=SimpleNamespace(ds_meta_data=SimpleNamespace(dataset_doi=" 10.1234/linked ")),
+        source_doi="https://doi.org/10.1234/linked",
+    )
+    assert Hubfile.get_source_dataset_doi(linked) == "10.1234/linked"
+
+    unlinked_bare = SimpleNamespace(source_dataset=None, source_doi="10.1234/bare")
+    assert Hubfile.get_source_dataset_doi(unlinked_bare) == "10.1234/bare"
+
+    unlinked_url = SimpleNamespace(source_dataset=None, source_doi="https://doi.org/10.1234/url-only")
+    assert Hubfile.get_source_dataset_doi(unlinked_url) is None
+
+    without_provenance = SimpleNamespace(source_dataset=None, source_doi=None)
+    assert Hubfile.get_source_dataset_doi(without_provenance) is None

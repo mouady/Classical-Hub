@@ -104,6 +104,13 @@ chico sundermann">
                         </a>
                     </li>
 
+                    <li class="sidebar-item {{ 'active' if request.endpoint == 'dataset.create_from_selection' else '' }}">
+                        <a class="sidebar-link" href="{{ url_for('dataset.create_from_selection') }}" id="sidebar-create-curated-link">
+                            <i class="align-middle" data-feather="layers"></i> <span
+                                class="align-middle">Crear dataset curado (<span data-selection-count>{{ selected_models_count }}</span>)</span>
+                        </a>
+                    </li>
+
                     <li class="sidebar-header">
                         Options
                     </li>

@@ -17,7 +17,7 @@ from flask_login import current_user, login_required
 
 from app.features.dataset import dataset_bp
 from app.features.dataset.dataset_types import DEFAULT_DATASET_TYPE, get_dataset_type
-from app.features.dataset.forms import DataSetForm
+from app.features.dataset.forms import CuratedDataSetForm, DataSetForm
 from app.features.dataset.services import (
     DataSetService,
     DOIMappingService,
@@ -163,3 +163,62 @@ def clear_model_selection():
     result = model_selection_service.clear_selection(session)
     payload = {k: v for k, v in result.items() if k != "code"}
     return jsonify(payload), result["code"]
+
+
+@dataset_bp.route("/dataset/create-from-selection", methods=["GET", "POST"])
+@login_required
+def create_from_selection():
+    form = CuratedDataSetForm()
+    selected_models = model_selection_service.get_selected_models(session)
+
+    if request.method == "GET":
+        return render_template(
+            "dataset/create_from_selection.html",
+            form=form,
+            selected_models=selected_models,
+        )
+
+    selected_ids = model_selection_service.get_selected_ids(session)
+    if not selected_ids or not selected_models:
+        return (
+            render_template(
+                "dataset/create_from_selection.html",
+                form=form,
+                selected_models=selected_models,
+                error="Debes seleccionar al menos un modelo publicado antes de crear un dataset curado.",
+            ),
+            400,
+        )
+
+    if not form.validate_on_submit():
+        return (
+            render_template(
+                "dataset/create_from_selection.html",
+                form=form,
+                selected_models=selected_models,
+            ),
+            400,
+        )
+
+    result = dataset_service.create_curated_dataset(
+        current_user=current_user,
+        metadata=form,
+        selected_model_ids=selected_ids,
+        session_store=session,
+    )
+
+    if result["status"] == "ok" and result.get("doi"):
+        return redirect(url_for("dataset.subdomain_index", doi=result["doi"]))
+
+    if result["status"] == "partial" and result.get("dataset_id"):
+        return redirect(url_for("dataset.get_unsynchronized_dataset", dataset_id=result["dataset_id"]))
+
+    return (
+        render_template(
+            "dataset/create_from_selection.html",
+            form=form,
+            selected_models=selected_models,
+            error=result.get("message", "No se pudo crear el dataset curado."),
+        ),
+        result.get("code", 400),
+    )
