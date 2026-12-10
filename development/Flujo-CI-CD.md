@@ -19,4 +19,4 @@ En GitHub Actions, **Pytest** ejecuta las pruebas unitarias y de integración y 
 ## Verificar los prerrequisitos de CD
 
 - **Webhook de despliegue.** El workflow espera un resultado satisfactorio de Pytest en `main`. Antes de llamar al webhook, comprueba que el SHA probado sigue siendo la punta de `main`. Una respuesta HTTP de error deja el job en fallo.
-- **Docker Hub.** Al publicar una release, el workflow ejecuta Pytest sobre el commit de su tag. Solo si termina correctamente se ejecuta el job que construye y publica la imagen desde ese mismo commit.
+- **Imágenes de una release.** El workflow comprueba que el commit del tag pertenece a `main` y ejecuta Pytest sobre él antes de publicar en Docker Hub y GitHub Container Registry. Los nombres de las imágenes y sus credenciales se describen en la [guía de despliegue](Despliegue.md#releases-e-imágenes).

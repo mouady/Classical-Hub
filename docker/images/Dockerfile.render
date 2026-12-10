@@ -62,8 +62,8 @@ RUN find . -type d -name "__pycache__" -exec rm -r {} + && \
 COPY --chmod=0755 docker/entrypoints/render_entrypoint.sh /workspace/render_entrypoint.sh
 COPY --chmod=0755 scripts/wait-for-db.sh /workspace/scripts/wait-for-db.sh
 
-# Expose port 80
-EXPOSE 80
+# Render uses port 10000 by default and supplies PORT at runtime.
+EXPOSE 10000
 
 # Command to run the application
 CMD ["./render_entrypoint.sh"]
