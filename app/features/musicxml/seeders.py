@@ -168,6 +168,100 @@ class MusicXMLSeeder(BaseSeeder):
                     self.seed([score])
 
 
+QA_PRE_TITLE_PREFIX = "QA PRE - "
+
+
+def purge_qa_pre_datasets() -> int:
+    """Idempotently remove legacy QA PRE test datasets and all dependent rows."""
+    from app import db
+    from app.features.dataset.models import DOIMapping, DSDownloadRecord, DSViewRecord
+    from app.features.featuremodel.models import FeatureModel, FMMetaData, FMMetrics
+    from app.features.hubfile.models import Hubfile, HubfileDownloadRecord, HubfileViewRecord
+
+    qa_datasets = (
+        DataSet.query.join(DSMetaData, DataSet.ds_meta_data_id == DSMetaData.id)
+        .filter(DSMetaData.title.like(f"{QA_PRE_TITLE_PREFIX}%"))
+        .all()
+    )
+    if not qa_datasets:
+        return 0
+
+    dataset_ids = [ds.id for ds in qa_datasets]
+    ds_meta_ids = [ds.ds_meta_data_id for ds in qa_datasets if ds.ds_meta_data_id is not None]
+    ds_metrics_ids = [
+        ds.ds_meta_data.ds_metrics_id
+        for ds in qa_datasets
+        if ds.ds_meta_data is not None and ds.ds_meta_data.ds_metrics_id is not None
+    ]
+    dois = [
+        ds.ds_meta_data.dataset_doi for ds in qa_datasets if ds.ds_meta_data is not None and ds.ds_meta_data.dataset_doi
+    ]
+    upload_dirs = [
+        os.path.join(os.getenv("WORKING_DIR", ""), "uploads", f"user_{ds.user_id}", f"dataset_{ds.id}")
+        for ds in qa_datasets
+    ]
+
+    feature_models = FeatureModel.query.filter(FeatureModel.data_set_id.in_(dataset_ids)).all()
+    fm_ids = [fm.id for fm in feature_models]
+    fm_meta_ids = [fm.fm_meta_data_id for fm in feature_models if fm.fm_meta_data_id is not None]
+    fm_metrics_ids = [
+        fm.fm_meta_data.fm_metrics_id
+        for fm in feature_models
+        if fm.fm_meta_data is not None and fm.fm_meta_data.fm_metrics_id is not None
+    ]
+
+    file_ids = [f.id for f in Hubfile.query.filter(Hubfile.feature_model_id.in_(fm_ids)).all()] if fm_ids else []
+
+    if file_ids:
+        HubfileViewRecord.query.filter(HubfileViewRecord.file_id.in_(file_ids)).delete(synchronize_session=False)
+        HubfileDownloadRecord.query.filter(HubfileDownloadRecord.file_id.in_(file_ids)).delete(
+            synchronize_session=False
+        )
+
+    Hubfile.query.filter(Hubfile.source_dataset_id.in_(dataset_ids)).update(
+        {Hubfile.source_dataset_id: None}, synchronize_session=False
+    )
+
+    if file_ids:
+        Hubfile.query.filter(Hubfile.id.in_(file_ids)).delete(synchronize_session=False)
+
+    if fm_ids:
+        FeatureModel.query.filter(FeatureModel.id.in_(fm_ids)).delete(synchronize_session=False)
+
+    if fm_meta_ids:
+        Author.query.filter(Author.fm_meta_data_id.in_(fm_meta_ids)).delete(synchronize_session=False)
+        FMMetaData.query.filter(FMMetaData.id.in_(fm_meta_ids)).delete(synchronize_session=False)
+
+    if fm_metrics_ids:
+        FMMetrics.query.filter(FMMetrics.id.in_(fm_metrics_ids)).delete(synchronize_session=False)
+
+    MusicXMLScore.query.filter(MusicXMLScore.data_set_id.in_(dataset_ids)).delete(synchronize_session=False)
+    DSViewRecord.query.filter(DSViewRecord.dataset_id.in_(dataset_ids)).delete(synchronize_session=False)
+    DSDownloadRecord.query.filter(DSDownloadRecord.dataset_id.in_(dataset_ids)).delete(synchronize_session=False)
+
+    DataSet.query.filter(DataSet.id.in_(dataset_ids)).delete(synchronize_session=False)
+
+    if ds_meta_ids:
+        Author.query.filter(Author.ds_meta_data_id.in_(ds_meta_ids)).delete(synchronize_session=False)
+        DSMetaData.query.filter(DSMetaData.id.in_(ds_meta_ids)).delete(synchronize_session=False)
+
+    if ds_metrics_ids:
+        DSMetrics.query.filter(DSMetrics.id.in_(ds_metrics_ids)).delete(synchronize_session=False)
+
+    if dois:
+        DOIMapping.query.filter((DOIMapping.dataset_doi_old.in_(dois)) | (DOIMapping.dataset_doi_new.in_(dois))).delete(
+            synchronize_session=False
+        )
+
+    db.session.commit()
+
+    for directory in upload_dirs:
+        if os.path.isdir(directory):
+            shutil.rmtree(directory, ignore_errors=True)
+
+    return len(dataset_ids)
+
+
 def ensure_classical_catalog() -> None:
     """Idempotently ensure seeded users and classical MusicXML datasets exist on disk and DB."""
     from app import create_app
@@ -176,5 +270,6 @@ def ensure_classical_catalog() -> None:
     env = os.getenv("FLASK_ENV", "production")
     app = create_app(env)
     with app.app_context():
+        purge_qa_pre_datasets()
         AuthSeeder().run()
         MusicXMLSeeder().run()
