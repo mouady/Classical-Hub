@@ -56,6 +56,8 @@ El aprovisionamiento ejecuta Ansible dentro de Ubuntu, instala las dependencias 
 
 En Render, comprueba que PRE sigue `trunk`, PROD sigue `main` y los dos servicios construyen con `docker/images/Dockerfile.render` y el contexto de la raíz. El contenedor aplica las migraciones al arrancar y Gunicorn escucha en `PORT` (por defecto, `10000`). Para validar una entrega, comprueba el SHA y el resultado de las migraciones en la vista del despliegue. Consulta después `/` y `/api/v1/datasets/` en [PRE](https://pre-classical-hub.onrender.com) y [PROD](https://prod-classical-hub.onrender.com).
 
+Si el arranque devuelve `ERROR 1045 (28000)`, comprueba que el host, el puerto y las credenciales `MARIADB_*` del servicio coincidan con los del proveedor de la base de datos. El arranque necesita acceso antes de aplicar las migraciones. [Referencia de MariaDB](https://mariadb.com/docs/server/reference/error-codes/mariadb-error-codes-1000-to-1099/e1045)
+
 ## Releases e imágenes
 
 Publica la release de GitHub con un tag semántico que apunte al commit de entrega integrado en `main`. El workflow comprueba que el commit pertenece a `main` y ejecuta Pytest sobre ese commit antes de construir la imagen con el mismo tag.
@@ -74,5 +76,6 @@ Cada registro recibe `latest` cuando la release es estable. Para desplegar una v
 | Docker de producción | Nginx y el catálogo respondieron con HTTP 200 después de migrar una base vacía. La página inicial enlazó a la release correspondiente al tag de prueba. |
 | Vagrant | `vagrant validate` y `vagrant up --provider=virtualbox` completaron. Ansible aprovisionó MariaDB, aplicó las migraciones y cargó los ejemplos. Tras repetir `vagrant provision`, el catálogo siguió devolviendo los cuatro datasets. |
 | Imagen de Render | Migró una base vacía y sirvió la página inicial y el catálogo en el puerto indicado por `PORT`. |
-| Render PRE y PROD | El panel confirmó `trunk` para PRE y `main` para PROD, con el Dockerfile y contexto indicados arriba. Ambos mostraban `b2c8501` como último despliegue activo, anterior a las puntas de las dos ramas. Las peticiones públicas agotaron el tiempo de espera y los registros de ese despliegue estaban fuera del periodo de retención. |
+| Render PRE | El panel confirmó `trunk`, el Dockerfile y el contexto indicados arriba. El despliegue manual de `76afdc9` recibió `ERROR 1045 (28000): Access denied` de MariaDB durante el arranque, antes de aplicar las migraciones. Las peticiones públicas agotaron el tiempo de espera. [Registro del despliegue](https://dashboard.render.com/web/srv-dbv0q868bjmc73aveieg/deploys/dep-dcdcd8vlot8c73aglamg) |
+| Render PROD | El panel confirmó `main`, el Dockerfile y el contexto indicados arriba. El último despliegue activo era `b2c8501` y las peticiones públicas agotaron el tiempo de espera. La actualización a `2b9168a` queda pendiente de la validación de PRE. |
 | Release | `1.1.0` apunta a `main`. Una simulación local comprobó ambos nombres de imagen y la actualización de `latest` solo en releases estables. |
