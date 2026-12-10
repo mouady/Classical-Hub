@@ -36,6 +36,7 @@ def create_app(config_name: str = "development") -> Flask:
     migrate.init_app(app, db)
 
     env = "prod" if config_name == "production" else "dev"
+    app.config["FAKENODO_PRE_ENABLED"] = env == "prod" and os.getenv("FAKENODO_PRE_ENABLED") == "1"
     register_features(app, env=env)
     LoggingManager(app).setup_logging()
     ErrorHandlerManager(app).register_error_handlers()

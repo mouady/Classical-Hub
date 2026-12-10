@@ -4,6 +4,73 @@ function on_explore_page() {
     return document.getElementById('filters') !== null;
 }
 
+const TEXT_FILTERS = [
+    'query', 'author', 'tags', 'date_from', 'date_to',
+    'min_models', 'max_models', 'min_features', 'max_features',
+];
+const DEFAULT_PUBLICATION_TYPE = 'any';
+const DEFAULT_DATASET_TYPE = 'any';
+const DEFAULT_SORTING = 'newest';
+
+function read_filters() {
+    const filters = {};
+    TEXT_FILTERS.forEach(name => {
+        filters[name] = document.getElementById(name).value.trim();
+    });
+    filters.publication_type = document.getElementById('publication_type').value;
+    const datasetTypeEl = document.getElementById('dataset_type');
+    filters.dataset_type = datasetTypeEl ? datasetTypeEl.value : DEFAULT_DATASET_TYPE;
+    const checkedSorting = document.querySelector('[name="sorting"]:checked');
+    filters.sorting = checkedSorting ? checkedSorting.value : DEFAULT_SORTING;
+    return filters;
+}
+
+function split_tags(value) {
+    return value.split(',').map(tag => tag.trim()).filter(tag => tag !== '');
+}
+
+function update_url() {
+    const params = new URLSearchParams();
+    Object.entries(read_filters()).forEach(([name, value]) => {
+        const isDefault = (name === 'publication_type' && value === DEFAULT_PUBLICATION_TYPE)
+            || (name === 'dataset_type' && value === DEFAULT_DATASET_TYPE)
+            || (name === 'sorting' && value === DEFAULT_SORTING);
+        if (value !== '' && !isDefault) {
+            params.set(name, value);
+        }
+    });
+    const search = params.toString();
+    window.history.replaceState(null, '', window.location.pathname + (search ? `?${search}` : ''));
+}
+
+function apply_url_filters() {
+    const urlParams = new URLSearchParams(window.location.search);
+    TEXT_FILTERS.forEach(name => {
+        if (urlParams.has(name)) {
+            document.getElementById(name).value = urlParams.get(name);
+        }
+    });
+
+    const publicationTypeSelect = document.getElementById('publication_type');
+    const publicationType = urlParams.get('publication_type');
+    if (publicationType && [...publicationTypeSelect.options].some(option => option.value === publicationType)) {
+        publicationTypeSelect.value = publicationType;
+    }
+
+    const datasetTypeSelect = document.getElementById('dataset_type');
+    const datasetType = urlParams.get('dataset_type');
+    if (datasetTypeSelect && datasetType && [...datasetTypeSelect.options].some(option => option.value === datasetType)) {
+        datasetTypeSelect.value = datasetType;
+    }
+
+    const sorting = urlParams.get('sorting');
+    document.querySelectorAll('[name="sorting"]').forEach(option => {
+        if (sorting && option.value === sorting) {
+            option.checked = true;
+        }
+    });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     if (!on_explore_page()) return;
     send_query();
@@ -34,10 +101,11 @@ function send_query() {
 
             const searchCriteria = {
                 csrf_token: csrfToken,
-                query: document.querySelector('#query').value,
-                publication_type: document.querySelector('#publication_type').value,
-                sorting: document.querySelector('[name="sorting"]:checked').value,
+                ...read_filters(),
             };
+            searchCriteria.tags = split_tags(searchCriteria.tags);
+
+            update_url();
 
             console.log(document.querySelector('#publication_type').value);
 
@@ -77,71 +145,68 @@ function send_query() {
                         let card = document.createElement('div');
                         card.className = 'col-12';
                         card.innerHTML = `
-                            <div class="card">
+                            <div class="card ch-dataset-card">
                                 <div class="card-body">
-                                    <div class="d-flex align-items-center justify-content-between">
-                                        <h3><a href="${dataset.url}">${dataset.title}</a></h3>
-                                        <div>
-                                            <span class="badge bg-primary" style="cursor: pointer;" onclick="set_publication_type_as_query('${dataset.publication_type}')">${dataset.publication_type}</span>
+                                    <div class="d-flex align-items-start justify-content-between flex-wrap gap-2">
+                                        <h3 class="mb-1"><a href="${dataset.url}">${dataset.title}</a></h3>
+                                        <div class="d-flex flex-wrap gap-1">
+                                            <span class="badge bg-info text-dark">${dataset.dataset_type_label || 'UVL'}</span>
+                                            <span class="badge bg-secondary" style="cursor: pointer;" onclick="set_publication_type_as_query('${dataset.publication_type}')">${dataset.publication_type}</span>
                                         </div>
                                     </div>
-                                    <p class="text-secondary">${formatDate(dataset.created_at)}</p>
+                                    <p class="ch-meta-date mb-3">${formatDate(dataset.created_at)}</p>
 
                                     <div class="row mb-2">
 
-                                        <div class="col-md-4 col-12">
-                                            <span class=" text-secondary">
+                                        <div class="col-md-3 col-12">
+                                            <span class="small fw-semibold text-muted">
                                                 Description
                                             </span>
                                         </div>
-                                        <div class="col-md-8 col-12">
-                                            <p class="card-text">${dataset.description}</p>
+                                        <div class="col-md-9 col-12">
+                                            <p class="card-text mb-0">${dataset.description}</p>
                                         </div>
 
                                     </div>
 
                                     <div class="row mb-2">
 
-                                        <div class="col-md-4 col-12">
-                                            <span class=" text-secondary">
+                                        <div class="col-md-3 col-12">
+                                            <span class="small fw-semibold text-muted">
                                                 Authors
                                             </span>
                                         </div>
-                                        <div class="col-md-8 col-12">
+                                        <div class="col-md-9 col-12">
                                             ${dataset.authors.map(author => `
-                                                <p class="p-0 m-0">${author.name}${author.affiliation ? ` (${author.affiliation})` : ''}${author.orcid ? ` (${author.orcid})` : ''}</p>
+                                                <p class="p-0 m-0 small">${author.name}${author.affiliation ? ` (${author.affiliation})` : ''}${author.orcid ? ` (${author.orcid})` : ''}</p>
                                             `).join('')}
                                         </div>
 
                                     </div>
 
-                                    <div class="row mb-2">
+                                    <div class="row mb-3">
 
-                                        <div class="col-md-4 col-12">
-                                            <span class=" text-secondary">
+                                        <div class="col-md-3 col-12">
+                                            <span class="small fw-semibold text-muted">
                                                 Tags
                                             </span>
                                         </div>
-                                        <div class="col-md-8 col-12">
-                                            ${dataset.tags.map(tag => `<span class="badge bg-primary me-1" style="cursor: pointer;" onclick="set_tag_as_query('${tag}')">${tag}</span>`).join('')}
+                                        <div class="col-md-9 col-12 d-flex flex-wrap gap-1">
+                                            ${dataset.tags.map(tag => `<span class="badge bg-primary" style="cursor: pointer;" onclick="set_tag_as_query('${tag}')">${tag}</span>`).join('')}
                                         </div>
 
                                     </div>
 
-                                    <div class="row">
+                                    <div class="row pt-2 border-top">
 
-                                        <div class="col-md-4 col-12">
-
-                                        </div>
-                                        <div class="col-md-8 col-12">
-                                            <a href="${dataset.url}" class="btn btn-outline-primary btn-sm" id="search" style="border-radius: 5px;">
+                                        <div class="col-12 d-flex flex-wrap gap-2">
+                                            <a href="${dataset.url}" class="btn btn-primary btn-sm">
                                                 View dataset
                                             </a>
-                                            <a href="/dataset/download/${dataset.id}" class="btn btn-outline-primary btn-sm" id="search" style="border-radius: 5px;">
+                                            <a href="/dataset/download/${dataset.id}" class="btn btn-outline-primary btn-sm">
                                                 Download (${dataset.total_size_in_human_format})
                                             </a>
                                         </div>
-
 
                                     </div>
 
@@ -169,9 +234,14 @@ function formatDate(dateString) {
 }
 
 function set_tag_as_query(tagName) {
-    const queryInput = document.getElementById('query');
-    queryInput.value = tagName.trim();
-    queryInput.dispatchEvent(new Event('input', {bubbles: true}));
+    const tagsInput = document.getElementById('tags');
+    const tags = split_tags(tagsInput.value);
+    const tag = tagName.trim();
+    if (tag && !tags.includes(tag)) {
+        tags.push(tag);
+    }
+    tagsInput.value = tags.join(', ');
+    tagsInput.dispatchEvent(new Event('input', {bubbles: true}));
 }
 
 function set_publication_type_as_query(publicationType) {
@@ -195,14 +265,20 @@ if (document.getElementById('clear-filters')) {
 function clearFilters() {
 
     // Reset the search query
+    TEXT_FILTERS.forEach(name => {
+        document.getElementById(name).value = "";
+    });
     let queryInput = document.querySelector('#query');
-    queryInput.value = "";
     // queryInput.dispatchEvent(new Event('input', {bubbles: true}));
 
     // Reset the publication type to its default value
     let publicationTypeSelect = document.querySelector('#publication_type');
     publicationTypeSelect.value = "any"; // replace "any" with whatever your default value is
-    // publicationTypeSelect.dispatchEvent(new Event('input', {bubbles: true}));
+
+    let datasetTypeSelect = document.querySelector('#dataset_type');
+    if (datasetTypeSelect) {
+        datasetTypeSelect.value = "any";
+    }
 
     // Reset the sorting option
     let sortingOptions = document.querySelectorAll('[name="sorting"]');
@@ -219,18 +295,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (!on_explore_page()) return;
 
-    let urlParams = new URLSearchParams(window.location.search);
-    let queryParam = urlParams.get('query');
-
-    if (queryParam && queryParam.trim() !== '') {
-
-        const queryInput = document.getElementById('query');
-        queryInput.value = queryParam
-        queryInput.dispatchEvent(new Event('input', {bubbles: true}));
-        console.log("throw event");
-
-    } else {
-        const queryInput = document.getElementById('query');
-        queryInput.dispatchEvent(new Event('input', {bubbles: true}));
-    }
+    apply_url_filters();
+    document.getElementById('query').dispatchEvent(new Event('input', {bubbles: true}));
 });

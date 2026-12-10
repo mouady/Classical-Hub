@@ -2,7 +2,7 @@ services:
 
   web:
     container_name: web_app_container
-    image: <your_dockerhub_name>/uvlhub:latest
+    image: ${CLASSICAL_HUB_IMAGE:-classical-hub:latest}
     env_file:
       - ../.env
     # Not published to the host: nginx is the only thing that talks to the app,
@@ -31,7 +31,6 @@ services:
     env_file:
       - ../.env
     image: mariadb:12.0.2
-    command: --default-authentication-plugin=mysql_native_password
     restart: always
     # Reachable from the other containers by service name; deliberately not
     # published to the host, which would expose the database to the network.

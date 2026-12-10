@@ -39,6 +39,14 @@ class ZenodoService(BaseService):
         self.ZENODO_API_URL = self.get_zenodo_url()
         self.headers = {"Content-Type": "application/json"}
         self.params = {"access_token": self.ZENODO_ACCESS_TOKEN}
+        self.authorization_options = {}
+        if os.getenv("FAKENODO_PRE_ENABLED") == "1" and os.getenv("FLASK_ENV") == "production":
+            from app.features.fakenodo import PRE_API_AUTHORIZATION, get_pre_api_url
+
+            self.ZENODO_API_URL = get_pre_api_url()
+            self.params = {}
+            self.headers["Authorization"] = PRE_API_AUTHORIZATION
+            self.authorization_options = {"headers": {"Authorization": PRE_API_AUTHORIZATION}}
 
     def test_connection(self) -> bool:
         """
@@ -97,7 +105,9 @@ class ZenodoService(BaseService):
             data = {"name": "test_file.txt"}
             publish_url = f"{self.ZENODO_API_URL}/{deposition_id}/files"
             with open(file_path, "rb") as file:
-                response = requests.post(publish_url, params=self.params, data=data, files={"file": file})
+                response = requests.post(
+                    publish_url, params=self.params, data=data, files={"file": file}, **self.authorization_options
+                )
 
             logger.info(f"Publish URL: {publish_url}")
             logger.info(f"Response Status Code: {response.status_code}")
@@ -108,7 +118,9 @@ class ZenodoService(BaseService):
                 success = False
 
             # Step 3: Delete the deposition
-            response = requests.delete(f"{self.ZENODO_API_URL}/{deposition_id}", params=self.params)
+            response = requests.delete(
+                f"{self.ZENODO_API_URL}/{deposition_id}", params=self.params, **self.authorization_options
+            )
 
             if response.status_code != 204:
                 messages.append(f"Failed to delete test deposition on Zenodo. Response code: {response.status_code}")
@@ -174,33 +186,29 @@ class ZenodoService(BaseService):
             raise Exception(error_message)
         return response.json()
 
-    def upload_file(self, dataset: DataSet, deposition_id: int, feature_model: FeatureModel, user=None) -> dict:
-        """
-        Upload a file to a deposition in Zenodo.
-
-        Args:
-            deposition_id (int): The ID of the deposition in Zenodo.
-            feature_model (FeatureModel): The FeatureModel object representing the feature model.
-            user (FeatureModel): The User object representing the file owner.
-
-        Returns:
-            dict: The response in JSON format with the details of the uploaded file.
-        """
-        uvl_filename = feature_model.fm_meta_data.uvl_filename
-        data = {"name": uvl_filename}
+    def upload_filename(self, dataset: DataSet, deposition_id: int, filename: str, user=None) -> dict:
+        """Upload a single file belonging to ``dataset`` to a Zenodo/Fakenodo deposition."""
+        data = {"name": filename}
         user_id = current_user.id if user is None else user.id
         working_dir = os.getenv("WORKING_DIR", "")
         file_path = os.path.join(
-            working_dir, uploads_folder_name(), f"user_{str(user_id)}", f"dataset_{dataset.id}", uvl_filename
+            working_dir, uploads_folder_name(), f"user_{str(user_id)}", f"dataset_{dataset.id}", filename
         )
 
         publish_url = f"{self.ZENODO_API_URL}/{deposition_id}/files"
         with open(file_path, "rb") as file:
-            response = requests.post(publish_url, params=self.params, data=data, files={"file": file})
+            response = requests.post(
+                publish_url, params=self.params, data=data, files={"file": file}, **self.authorization_options
+            )
         if response.status_code != 201:
             error_message = f"Failed to upload files. Error details: {response.json()}"
             raise Exception(error_message)
         return response.json()
+
+    def upload_file(self, dataset: DataSet, deposition_id: int, feature_model: FeatureModel, user=None) -> dict:
+        """Upload a feature model file to a deposition in Zenodo."""
+        uvl_filename = feature_model.fm_meta_data.uvl_filename
+        return self.upload_filename(dataset, deposition_id, uvl_filename, user=user)
 
     def publish_deposition(self, deposition_id: int) -> dict:
         """

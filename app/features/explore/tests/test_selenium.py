@@ -15,6 +15,8 @@ Typing "file7" still issues five requests, but the superseded ones are
 cancelled and the page settles on the result of the full query.
 """
 
+from urllib.parse import parse_qs, urlparse
+
 import pytest
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
@@ -230,5 +232,91 @@ def test_a_result_card_links_to_the_dataset_and_to_its_download():
 
         download_link = card.find_element(By.CSS_SELECTOR, 'a[href^="/dataset/download/"]')
         assert "Download" in download_link.text
+    finally:
+        close_driver(driver)
+
+
+def wait_for_url_param(driver, name, value):
+    WebDriverWait(driver, 15).until(lambda d: parse_qs(urlparse(d.current_url).query).get(name) == [value])
+
+
+def test_advanced_filters_in_the_url_prefill_the_form_and_filter_the_results():
+    driver = initialize_driver()
+    try:
+        host = get_host_for_selenium_testing()
+        driver.get(
+            f"{host}/explore?author=Affiliation+3&tags=tag1&date_from=2000-01-01"
+            "&min_models=3&max_models=3&min_features=50&max_features=50&sorting=oldest"
+        )
+        WebDriverWait(driver, 15).until(EC.presence_of_element_located((By.ID, "query")))
+
+        assert driver.find_element(By.ID, "author").get_attribute("value") == "Affiliation 3"
+        assert driver.find_element(By.ID, "tags").get_attribute("value") == "tag1"
+        assert driver.find_element(By.ID, "date_from").get_attribute("value") == "2000-01-01"
+        assert driver.find_element(By.ID, "min_models").get_attribute("value") == "3"
+        assert driver.find_element(By.ID, "max_features").get_attribute("value") == "50"
+        assert driver.find_element(By.CSS_SELECTOR, 'input[name="sorting"][value="oldest"]').is_selected()
+
+        cards = wait_for_results(driver, 1)
+        assert card_titles(cards) == {"Sample dataset 3"}
+    finally:
+        close_driver(driver)
+
+
+def test_filling_advanced_filters_updates_the_shareable_url():
+    driver = initialize_driver()
+    try:
+        host = get_host_for_selenium_testing()
+        open_explore(driver, host)
+        wait_for_results(driver, SEEDED_DATASET_COUNT)
+
+        driver.find_element(By.ID, "author").send_keys("Author 2")
+        wait_for_url_param(driver, "author", "Author 2")
+        assert card_titles(wait_for_results(driver, 1)) == {"Sample dataset 2"}
+
+        driver.find_element(By.ID, "min_features").send_keys("51")
+        wait_for_url_param(driver, "min_features", "51")
+        wait_for_results(driver, 0)
+
+        shared_url = driver.current_url
+        driver.get(shared_url)
+        WebDriverWait(driver, 15).until(EC.presence_of_element_located((By.ID, "author")))
+        assert driver.find_element(By.ID, "author").get_attribute("value") == "Author 2"
+        assert driver.find_element(By.ID, "min_features").get_attribute("value") == "51"
+        wait_for_results(driver, 0)
+    finally:
+        close_driver(driver)
+
+
+def test_clearing_the_filters_removes_them_from_the_url():
+    driver = initialize_driver()
+    try:
+        host = get_host_for_selenium_testing()
+        driver.get(f"{host}/explore?author=Author+1&max_models=3")
+        wait_for_results(driver, 1)
+
+        driver.find_element(By.ID, "clear-filters").click()
+
+        wait_for_results(driver, SEEDED_DATASET_COUNT)
+        WebDriverWait(driver, 15).until(lambda d: urlparse(d.current_url).query == "")
+        assert driver.find_element(By.ID, "author").get_attribute("value") == ""
+        assert driver.find_element(By.ID, "max_models").get_attribute("value") == ""
+    finally:
+        close_driver(driver)
+
+
+def test_clicking_a_result_tag_adds_it_to_the_tag_filter():
+    driver = initialize_driver()
+    try:
+        host = get_host_for_selenium_testing()
+        open_explore(driver, host, query=NARROWING_QUERY)
+        card = wait_for_results(driver, 1)[0]
+
+        card.find_element(By.XPATH, ".//span[contains(@class, 'badge') and normalize-space()='tag1']").click()
+
+        wait_for_url_param(driver, "tags", "tag1")
+        assert driver.find_element(By.ID, "tags").get_attribute("value") == "tag1"
+        assert driver.find_element(By.ID, "query").get_attribute("value") == NARROWING_QUERY
+        wait_for_results(driver, 1)
     finally:
         close_driver(driver)

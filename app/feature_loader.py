@@ -34,6 +34,8 @@ _SUBMODULES = ("routes", "models", "hooks", "signals")
 
 def register_features(app: Flask, env: str = "dev") -> None:
     declared = declared_features(env)
+    if declared and app.config.get("FAKENODO_PRE_ENABLED"):
+        declared.add("fakenodo")
 
     import app.features as features_pkg
 

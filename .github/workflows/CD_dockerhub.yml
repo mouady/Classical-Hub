@@ -1,40 +1,79 @@
-# ----------------------------------------------------------------------------
-# Publish image in Docker Hub Workflow
-# This workflow builds and pushes a Docker image to Docker Hub whenever
-# a new release is published on GitHub.
-# ----------------------------------------------------------------------------
-
-name: Publish image in Docker Hub
+name: Publish release images
 
 on:
   release:
-    # Trigger only when a release is published
     types: [published]
 
+permissions:
+  contents: read
+
 jobs:
-  push_to_registry:
+  verify_release_commit:
     runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Require a release commit on main
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo 'The release must point to a commit on main.' >&2
+            exit 1
+          fi
+
+  validate_release:
+    needs: verify_release_commit
+    uses: ./.github/workflows/CI_pytest.yml
+
+  push_to_registry:
+    needs: validate_release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        registry: [dockerhub, ghcr]
 
     steps:
-      
-      # Step 1: Check out the repository code
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
 
-      # Step 2: Log in to Docker Hub using secrets
       - name: Log in to Docker Hub
+        if: matrix.registry == 'dockerhub'
         uses: docker/login-action@v3.6.0
         with:
           username: ${{ secrets.DOCKER_USER }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      # Step 3: Build and push the Docker image
+      - name: Log in to GitHub Container Registry
+        if: matrix.registry == 'ghcr'
+        uses: docker/login-action@v3.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Build and push Docker image
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          REGISTRY: ${{ matrix.registry }}
+          DOCKER_USER: ${{ matrix.registry == 'dockerhub' && secrets.DOCKER_USER || '' }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
-          TAG=${{ github.event.release.tag_name }}
-          IMAGE=${{ secrets.DOCKER_USER }}/uvlhub
+          case "$REGISTRY" in
+            dockerhub) IMAGE="$DOCKER_USER/classical-hub" ;;
+            ghcr) IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/classical-hub" ;;
+          esac
+          docker build --build-arg "VERSION_TAG=$TAG" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            -t "$IMAGE:$TAG" -f docker/images/Dockerfile.prod .
+          docker push "$IMAGE:$TAG"
 
-          docker build --build-arg VERSION_TAG=$TAG -t $IMAGE:$TAG -f docker/images/Dockerfile.prod .
-          docker push $IMAGE:$TAG
-
-          docker tag $IMAGE:$TAG $IMAGE:latest
-          docker push $IMAGE:latest
+          if [ "$PRERELEASE" = false ]; then
+            docker tag "$IMAGE:$TAG" "$IMAGE:latest"
+            docker push "$IMAGE:latest"
+          fi

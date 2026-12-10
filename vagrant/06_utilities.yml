@@ -3,14 +3,10 @@
   become: true
 
   tasks:
-
-    - name: Add commands to .bashrc
-      lineinfile:
+    - name: Configure the interactive shell for the vagrant user
+      ansible.builtin.blockinfile:
         path: /home/vagrant/.bashrc
-        line: '{{ item }}'
-        create: yes
-      with_items:
-        - 'source {{ working_dir }}vagrant_venv/bin/activate'
-        - 'export PYTHONPATH={{ working_dir }}'
-        - 'cd {{ working_dir }}'
-      when: ansible_user == 'vagrant'
+        block: |
+          source /opt/classical-hub/venv/bin/activate
+          export PYTHONPATH=/vagrant
+          cd /vagrant

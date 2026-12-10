@@ -54,24 +54,22 @@ class FeatureModelForm(FlaskForm):
         }
 
 
-class DataSetForm(FlaskForm):
+class BaseDataSetMetaDataForm(FlaskForm):
     title = StringField("Title", validators=[DataRequired()])
     desc = TextAreaField("Description", validators=[DataRequired()])
     publication_type = SelectField(
         "Publication type",
         choices=[(pt.value, pt.name.replace("_", " ").title()) for pt in PublicationType],
+        default=PublicationType.NONE.value,
         validators=[DataRequired()],
     )
     publication_doi = StringField("Publication DOI", validators=[Optional(), URL()])
-    dataset_doi = StringField("Dataset DOI", validators=[Optional(), URL()])
     tags = StringField("Tags (separated by commas)")
     authors = FieldList(FormField(AuthorForm))
-    feature_models = FieldList(FormField(FeatureModelForm), min_entries=1)
 
     submit = SubmitField("Submit")
 
     def get_dsmetadata(self):
-
         publication_type_converted = self.convert_publication_type(self.publication_type.data)
 
         return {
@@ -79,7 +77,6 @@ class DataSetForm(FlaskForm):
             "description": self.desc.data,
             "publication_type": publication_type_converted,
             "publication_doi": self.publication_doi.data,
-            "dataset_doi": self.dataset_doi.data,
             "tags": self.tags.data,
         }
 
@@ -91,6 +88,44 @@ class DataSetForm(FlaskForm):
 
     def get_authors(self):
         return [author.get_author() for author in self.authors]
+
+
+class CuratedDataSetForm(BaseDataSetMetaDataForm):
+    """Metadata form for creating a curated dataset from selected models."""
+
+
+class MusicXMLScoreForm(FlaskForm):
+    filename = StringField("MusicXML Filename", validators=[DataRequired()])
+    work_title = StringField("Work title", validators=[Optional()])
+    composer = StringField("Composer", validators=[Optional()])
+
+    class Meta:
+        csrf = False  # disable CSRF because is subform
+
+
+class DataSetForm(BaseDataSetMetaDataForm):
+    dataset_type = StringField("Dataset Type", default="uvl", validators=[Optional()])
+    dataset_doi = StringField("Dataset DOI", validators=[Optional(), URL()])
+    feature_models = FieldList(FormField(FeatureModelForm), min_entries=0)
+    musicxml_files = FieldList(FormField(MusicXMLScoreForm), min_entries=0)
+
+    def validate(self, extra_validators=None):
+        is_valid = super().validate(extra_validators=extra_validators)
+        dtype = (self.dataset_type.data or "uvl").strip().lower()
+        if dtype == "musicxml":
+            if len(self.musicxml_files.entries) < 1:
+                self.musicxml_files.errors.append("At least one MusicXML file is required.")
+                return False
+        else:
+            if len(self.feature_models.entries) < 1:
+                self.feature_models.errors.append("At least one feature model is required.")
+                return False
+        return is_valid
+
+    def get_dsmetadata(self):
+        metadata = super().get_dsmetadata()
+        metadata["dataset_doi"] = self.dataset_doi.data
+        return metadata
 
     def get_feature_models(self):
         return [fm.get_feature_model() for fm in self.feature_models]

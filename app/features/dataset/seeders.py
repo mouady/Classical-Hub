@@ -1,6 +1,7 @@
 import os
 import shutil
 from datetime import datetime, timezone
+from pathlib import Path
 
 from dotenv import load_dotenv
 from splent_framework.seeders.BaseSeeder import BaseSeeder
@@ -13,7 +14,7 @@ from app.features.hubfile.models import Hubfile
 
 class DataSetSeeder(BaseSeeder):
 
-    priority = 2  # Lower priority
+    priority = 3  # Lower priority
 
     def run(self):
         # Retrieve users
@@ -23,102 +24,103 @@ class DataSetSeeder(BaseSeeder):
         if not user1 or not user2:
             raise Exception("Users not found. Please seed users first.")
 
-        # Create DSMetrics instance
-        ds_metrics = DSMetrics(number_of_models="5", number_of_features="50")
-        seeded_ds_metrics = self.seed([ds_metrics])[0]
-
-        # Create DSMetaData instances
-        ds_meta_data_list = [
-            DSMetaData(
-                deposition_id=1 + i,
-                title=f"Sample dataset {i+1}",
-                description=f"Description for dataset {i+1}",
-                publication_type=PublicationType.DATA_MANAGEMENT_PLAN,
-                publication_doi=f"10.1234/dataset{i+1}",
-                dataset_doi=f"10.1234/dataset{i+1}",
-                tags="tag1, tag2",
-                ds_metrics_id=seeded_ds_metrics.id,
-            )
-            for i in range(4)
-        ]
-        seeded_ds_meta_data = self.seed(ds_meta_data_list)
-
-        # Create Author instances and associate with DSMetaData
-        authors = [
-            Author(
-                name=f"Author {i+1}",
-                affiliation=f"Affiliation {i+1}",
-                orcid=f"0000-0000-0000-000{i}",
-                ds_meta_data_id=seeded_ds_meta_data[i % 4].id,
-            )
-            for i in range(4)
-        ]
-        self.seed(authors)
-
-        # Create DataSet instances
-        datasets = [
-            DataSet(
-                user_id=user1.id if i % 2 == 0 else user2.id,
-                ds_meta_data_id=seeded_ds_meta_data[i].id,
-                created_at=datetime.now(timezone.utc),
-            )
-            for i in range(4)
-        ]
-        seeded_datasets = self.seed(datasets)
-
-        # Assume there are 12 UVL files, create corresponding FMMetaData and FeatureModel
-        fm_meta_data_list = [
-            FMMetaData(
-                uvl_filename=f"file{i+1}.uvl",
-                title=f"Feature Model {i+1}",
-                description=f"Description for feature model {i+1}",
-                publication_type=PublicationType.SOFTWARE_DOCUMENTATION,
-                publication_doi=f"10.1234/fm{i+1}",
-                tags="tag1, tag2",
-                uvl_version="1.0",
-            )
-            for i in range(12)
-        ]
-        seeded_fm_meta_data = self.seed(fm_meta_data_list)
-
-        # Create Author instances and associate with FMMetaData
-        fm_authors = [
-            Author(
-                name=f"Author {i+5}",
-                affiliation=f"Affiliation {i+5}",
-                orcid=f"0000-0000-0000-000{i+5}",
-                fm_meta_data_id=seeded_fm_meta_data[i].id,
-            )
-            for i in range(12)
-        ]
-        self.seed(fm_authors)
-
-        feature_models = [
-            FeatureModel(data_set_id=seeded_datasets[i // 3].id, fm_meta_data_id=seeded_fm_meta_data[i].id)
-            for i in range(12)
-        ]
-        seeded_feature_models = self.seed(feature_models)
-
-        # Create files, associate them with FeatureModels and copy files
         load_dotenv()
         working_dir = os.getenv("WORKING_DIR", "")
-        src_folder = os.path.join(working_dir, "app", "features", "dataset", "uvl_examples")
-        for i in range(12):
-            file_name = f"file{i+1}.uvl"
-            feature_model = seeded_feature_models[i]
-            dataset = next(ds for ds in seeded_datasets if ds.id == feature_model.data_set_id)
-            user_id = dataset.user_id
+        src_folder = str(Path(__file__).resolve().parent / "uvl_examples")
 
-            dest_folder = os.path.join(working_dir, "uploads", f"user_{user_id}", f"dataset_{dataset.id}")
-            os.makedirs(dest_folder, exist_ok=True)
-            shutil.copy(os.path.join(src_folder, file_name), dest_folder)
+        for i in range(4):
+            doi = f"10.1234/dataset{i + 1}"
+            existing_meta = DSMetaData.query.filter_by(dataset_doi=doi).first()
 
-            file_path = os.path.join(dest_folder, file_name)
+            if existing_meta is not None and existing_meta.data_set is not None:
+                dataset = existing_meta.data_set
+                dest_folder = os.path.join(working_dir, "uploads", f"user_{dataset.user_id}", f"dataset_{dataset.id}")
+                os.makedirs(dest_folder, exist_ok=True)
+                for fm in dataset.feature_models:
+                    for hubfile in fm.files:
+                        src_path = os.path.join(src_folder, hubfile.name)
+                        dest_path = os.path.join(dest_folder, hubfile.name)
+                        if os.path.isfile(src_path) and not os.path.isfile(dest_path):
+                            shutil.copy(src_path, dest_path)
+                continue
 
-            uvl_file = Hubfile(
-                name=file_name,
-                checksum=f"checksum{i+1}",
-                size=os.path.getsize(file_path),
-                feature_model_id=feature_model.id,
+            ds_metrics = self.seed([DSMetrics(number_of_models="3", number_of_features="50")])[0]
+            ds_meta = self.seed(
+                [
+                    DSMetaData(
+                        deposition_id=1 + i,
+                        title=f"Sample dataset {i + 1}",
+                        description=f"Description for dataset {i + 1}",
+                        publication_type=PublicationType.DATA_MANAGEMENT_PLAN,
+                        publication_doi=doi,
+                        dataset_doi=doi,
+                        tags="tag1, tag2",
+                        ds_metrics_id=ds_metrics.id,
+                    )
+                ]
+            )[0]
+
+            self.seed(
+                [
+                    Author(
+                        name=f"Author {i + 1}",
+                        affiliation=f"Affiliation {i + 1}",
+                        orcid=f"0000-0000-0000-000{i}",
+                        ds_meta_data_id=ds_meta.id,
+                    )
+                ]
             )
-            self.seed([uvl_file])
+
+            dataset = self.seed(
+                [
+                    DataSet(
+                        user_id=user1.id if i % 2 == 0 else user2.id,
+                        ds_meta_data_id=ds_meta.id,
+                        dataset_type="uvl",
+                        created_at=datetime.now(timezone.utc),
+                    )
+                ]
+            )[0]
+
+            dest_folder = os.path.join(working_dir, "uploads", f"user_{dataset.user_id}", f"dataset_{dataset.id}")
+            os.makedirs(dest_folder, exist_ok=True)
+
+            for offset in range(3):
+                file_idx = i * 3 + offset
+                file_name = f"file{file_idx + 1}.uvl"
+                fm_meta = self.seed(
+                    [
+                        FMMetaData(
+                            uvl_filename=file_name,
+                            title=f"Feature Model {file_idx + 1}",
+                            description=f"Description for feature model {file_idx + 1}",
+                            publication_type=PublicationType.SOFTWARE_DOCUMENTATION,
+                            publication_doi=f"10.1234/fm{file_idx + 1}",
+                            tags="tag1, tag2",
+                            uvl_version="1.0",
+                        )
+                    ]
+                )[0]
+                self.seed(
+                    [
+                        Author(
+                            name=f"Author {file_idx + 5}",
+                            affiliation=f"Affiliation {file_idx + 5}",
+                            orcid=f"0000-0000-0000-000{file_idx + 5}",
+                            fm_meta_data_id=fm_meta.id,
+                        )
+                    ]
+                )
+                fm = self.seed([FeatureModel(data_set_id=dataset.id, fm_meta_data_id=fm_meta.id)])[0]
+                shutil.copy(os.path.join(src_folder, file_name), dest_folder)
+                file_path = os.path.join(dest_folder, file_name)
+                self.seed(
+                    [
+                        Hubfile(
+                            name=file_name,
+                            checksum=f"checksum{file_idx + 1}",
+                            size=os.path.getsize(file_path),
+                            feature_model_id=fm.id,
+                        )
+                    ]
+                )

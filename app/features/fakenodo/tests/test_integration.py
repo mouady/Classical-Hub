@@ -9,6 +9,7 @@ import io
 
 import pytest
 
+from app.features.fakenodo import PRE_API_AUTHORIZATION
 from app.features.fakenodo.services import fakenodo_service
 
 pytestmark = pytest.mark.integration
@@ -35,6 +36,22 @@ def test_create_deposition_returns_201(test_client):
     assert body["id"] == 1
     assert body["doi"] is None
     assert "conceptdoi" in body
+
+
+def test_pre_api_requires_internal_credentials_and_exposes_only_published_records(test_client, monkeypatch):
+    monkeypatch.setitem(test_client.application.config, "FAKENODO_PRE_ENABLED", True)
+    auth = {"Authorization": PRE_API_AUTHORIZATION}
+    assert test_client.get(_BASE).status_code == 404
+    assert test_client.post(_BASE, json={}).status_code == 404
+
+    created = test_client.post(_BASE, json={}, headers=auth)
+    assert created.status_code == 201
+    dep_id = created.get_json()["id"]
+    record = f"/fakenodo/records/{dep_id}"
+    assert test_client.get(record).status_code == 404
+    assert test_client.post(f"{_BASE}/{dep_id}/actions/publish", headers=auth).status_code == 202
+    assert test_client.get(record).status_code == 200
+    assert test_client.delete(f"{_BASE}/{dep_id}").status_code == 404
 
 
 # ---------------------------------------------------------------------------
