@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Optional
 
-from flask import request
+from flask import current_app, has_app_context, request
 
 from app import db
 from app.features.auth.models import User
@@ -57,6 +57,13 @@ class Hubfile(db.Model):
             return None
         if cleaned.startswith(("http://", "https://")):
             return cleaned
+        if (
+            has_app_context()
+            and current_app.config.get("FAKENODO_PRE_ENABLED")
+            and cleaned.startswith("10.5072/zenodo.")
+            and self.source_dataset
+        ):
+            return self.source_dataset.get_zenodo_url()
         return f"https://doi.org/{cleaned}"
 
     def get_source_dataset_doi(self) -> Optional[str]:

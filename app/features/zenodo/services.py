@@ -39,6 +39,14 @@ class ZenodoService(BaseService):
         self.ZENODO_API_URL = self.get_zenodo_url()
         self.headers = {"Content-Type": "application/json"}
         self.params = {"access_token": self.ZENODO_ACCESS_TOKEN}
+        self.authorization_options = {}
+        if os.getenv("FAKENODO_PRE_ENABLED") == "1" and os.getenv("FLASK_ENV") == "production":
+            from app.features.fakenodo import PRE_API_AUTHORIZATION, PRE_API_URL
+
+            self.ZENODO_API_URL = PRE_API_URL
+            self.params = {}
+            self.headers["Authorization"] = PRE_API_AUTHORIZATION
+            self.authorization_options = {"headers": {"Authorization": PRE_API_AUTHORIZATION}}
 
     def test_connection(self) -> bool:
         """
@@ -97,7 +105,9 @@ class ZenodoService(BaseService):
             data = {"name": "test_file.txt"}
             publish_url = f"{self.ZENODO_API_URL}/{deposition_id}/files"
             with open(file_path, "rb") as file:
-                response = requests.post(publish_url, params=self.params, data=data, files={"file": file})
+                response = requests.post(
+                    publish_url, params=self.params, data=data, files={"file": file}, **self.authorization_options
+                )
 
             logger.info(f"Publish URL: {publish_url}")
             logger.info(f"Response Status Code: {response.status_code}")
@@ -108,7 +118,9 @@ class ZenodoService(BaseService):
                 success = False
 
             # Step 3: Delete the deposition
-            response = requests.delete(f"{self.ZENODO_API_URL}/{deposition_id}", params=self.params)
+            response = requests.delete(
+                f"{self.ZENODO_API_URL}/{deposition_id}", params=self.params, **self.authorization_options
+            )
 
             if response.status_code != 204:
                 messages.append(f"Failed to delete test deposition on Zenodo. Response code: {response.status_code}")
@@ -196,7 +208,9 @@ class ZenodoService(BaseService):
 
         publish_url = f"{self.ZENODO_API_URL}/{deposition_id}/files"
         with open(file_path, "rb") as file:
-            response = requests.post(publish_url, params=self.params, data=data, files={"file": file})
+            response = requests.post(
+                publish_url, params=self.params, data=data, files={"file": file}, **self.authorization_options
+            )
         if response.status_code != 201:
             error_message = f"Failed to upload files. Error details: {response.json()}"
             raise Exception(error_message)

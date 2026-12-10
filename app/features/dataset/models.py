@@ -2,7 +2,7 @@ import os
 from datetime import datetime
 from enum import Enum
 
-from flask import request
+from flask import current_app, has_request_context, request, url_for
 from sqlalchemy import Enum as SQLAlchemyEnum
 
 from app import db
@@ -91,6 +91,13 @@ class DataSet(db.Model):
     def get_zenodo_url(self):
         if not (self.ds_meta_data.dataset_doi and self.ds_meta_data.deposition_id):
             return None
+
+        if (
+            has_request_context()
+            and current_app.config.get("FAKENODO_PRE_ENABLED")
+            and self.ds_meta_data.dataset_doi.startswith("10.5072/zenodo.")
+        ):
+            return url_for("fakenodo.get_record", dep_id=self.ds_meta_data.deposition_id, _external=True)
 
         api_url = os.getenv("ZENODO_API_URL")
         if not api_url:

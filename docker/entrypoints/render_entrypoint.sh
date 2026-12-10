@@ -59,4 +59,8 @@ fi
 
 # Start the application using Gunicorn, binding it to port 80
 # Set the logging level to info and the timeout to 3600 seconds
-exec gunicorn --bind 0.0.0.0:80 app:app --log-level info --timeout 3600
+if [ "${FAKENODO_PRE_ENABLED:-}" = "1" ]; then
+    # Keep mock state in one process and let loopback HTTP requests run concurrently.
+    set -- --workers 1 --worker-class gevent
+fi
+exec gunicorn --bind 0.0.0.0:80 app:app --log-level info --timeout 3600 "$@"
