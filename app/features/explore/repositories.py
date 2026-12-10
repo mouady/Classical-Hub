@@ -1,10 +1,12 @@
 import re
+from datetime import datetime, time, timedelta
 
 import unidecode
 from splent_framework.repositories.BaseRepository import BaseRepository
-from sqlalchemy import or_
+from sqlalchemy import Integer, cast, func, or_, select
+from sqlalchemy.orm import aliased
 
-from app.features.dataset.models import Author, DataSet, DSMetaData, PublicationType
+from app.features.dataset.models import Author, DataSet, DSMetaData, DSMetrics, PublicationType
 from app.features.featuremodel.models import FeatureModel, FMMetaData
 
 
@@ -12,7 +14,21 @@ class ExploreRepository(BaseRepository):
     def __init__(self):
         super().__init__(DataSet)
 
-    def filter(self, query="", sorting="newest", publication_type="any", tags=[], **kwargs):
+    def filter(
+        self,
+        query="",
+        sorting="newest",
+        publication_type="any",
+        tags=[],
+        author="",
+        date_from=None,
+        date_to=None,
+        min_models=None,
+        max_models=None,
+        min_features=None,
+        max_features=None,
+        **kwargs,
+    ):
         # Normalize and remove unwanted characters
         normalized_query = unidecode.unidecode(query).lower()
         cleaned_query = re.sub(r'[,.":\'()\[\]^;!¡¿?]', "", normalized_query)
@@ -52,6 +68,39 @@ class ExploreRepository(BaseRepository):
 
         if tags:
             datasets = datasets.filter(or_(*(DSMetaData.tags.ilike(f"%{tag}%") for tag in tags)))
+
+        if author:
+            pattern = f"%{author}%"
+            datasets = datasets.filter(
+                DSMetaData.authors.any(
+                    or_(Author.name.ilike(pattern), Author.affiliation.ilike(pattern), Author.orcid.ilike(pattern))
+                )
+            )
+
+        if date_from is not None:
+            datasets = datasets.filter(DataSet.created_at >= datetime.combine(date_from, time.min))
+
+        if date_to is not None:
+            datasets = datasets.filter(DataSet.created_at < datetime.combine(date_to + timedelta(days=1), time.min))
+
+        if min_models is not None or max_models is not None:
+            counted_model = aliased(FeatureModel)
+            model_count = (
+                select(func.count(counted_model.id))
+                .where(counted_model.data_set_id == DataSet.id)
+                .correlate(DataSet)
+                .scalar_subquery()
+            )
+            if min_models is not None:
+                datasets = datasets.filter(model_count >= min_models)
+            if max_models is not None:
+                datasets = datasets.filter(model_count <= max_models)
+
+        number_of_features = cast(DSMetrics.number_of_features, Integer)
+        if min_features is not None:
+            datasets = datasets.filter(DSMetaData.ds_metrics.has(number_of_features >= min_features))
+        if max_features is not None:
+            datasets = datasets.filter(DSMetaData.ds_metrics.has(number_of_features <= max_features))
 
         # Order by created_at
         if sorting == "oldest":

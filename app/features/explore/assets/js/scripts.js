@@ -4,6 +4,62 @@ function on_explore_page() {
     return document.getElementById('filters') !== null;
 }
 
+const TEXT_FILTERS = [
+    'query', 'author', 'tags', 'date_from', 'date_to',
+    'min_models', 'max_models', 'min_features', 'max_features',
+];
+const DEFAULT_PUBLICATION_TYPE = 'any';
+const DEFAULT_SORTING = 'newest';
+
+function read_filters() {
+    const filters = {};
+    TEXT_FILTERS.forEach(name => {
+        filters[name] = document.getElementById(name).value.trim();
+    });
+    filters.publication_type = document.getElementById('publication_type').value;
+    filters.sorting = document.querySelector('[name="sorting"]:checked').value;
+    return filters;
+}
+
+function split_tags(value) {
+    return value.split(',').map(tag => tag.trim()).filter(tag => tag !== '');
+}
+
+function update_url() {
+    const params = new URLSearchParams();
+    Object.entries(read_filters()).forEach(([name, value]) => {
+        const isDefault = (name === 'publication_type' && value === DEFAULT_PUBLICATION_TYPE)
+            || (name === 'sorting' && value === DEFAULT_SORTING);
+        if (value !== '' && !isDefault) {
+            params.set(name, value);
+        }
+    });
+    const search = params.toString();
+    window.history.replaceState(null, '', window.location.pathname + (search ? `?${search}` : ''));
+}
+
+function apply_url_filters() {
+    const urlParams = new URLSearchParams(window.location.search);
+    TEXT_FILTERS.forEach(name => {
+        if (urlParams.has(name)) {
+            document.getElementById(name).value = urlParams.get(name);
+        }
+    });
+
+    const publicationTypeSelect = document.getElementById('publication_type');
+    const publicationType = urlParams.get('publication_type');
+    if (publicationType && [...publicationTypeSelect.options].some(option => option.value === publicationType)) {
+        publicationTypeSelect.value = publicationType;
+    }
+
+    const sorting = urlParams.get('sorting');
+    document.querySelectorAll('[name="sorting"]').forEach(option => {
+        if (sorting && option.value === sorting) {
+            option.checked = true;
+        }
+    });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     if (!on_explore_page()) return;
     send_query();
@@ -34,10 +90,11 @@ function send_query() {
 
             const searchCriteria = {
                 csrf_token: csrfToken,
-                query: document.querySelector('#query').value,
-                publication_type: document.querySelector('#publication_type').value,
-                sorting: document.querySelector('[name="sorting"]:checked').value,
+                ...read_filters(),
             };
+            searchCriteria.tags = split_tags(searchCriteria.tags);
+
+            update_url();
 
             console.log(document.querySelector('#publication_type').value);
 
@@ -169,9 +226,14 @@ function formatDate(dateString) {
 }
 
 function set_tag_as_query(tagName) {
-    const queryInput = document.getElementById('query');
-    queryInput.value = tagName.trim();
-    queryInput.dispatchEvent(new Event('input', {bubbles: true}));
+    const tagsInput = document.getElementById('tags');
+    const tags = split_tags(tagsInput.value);
+    const tag = tagName.trim();
+    if (!tags.includes(tag)) {
+        tags.push(tag);
+    }
+    tagsInput.value = tags.join(', ');
+    tagsInput.dispatchEvent(new Event('input', {bubbles: true}));
 }
 
 function set_publication_type_as_query(publicationType) {
@@ -195,8 +257,10 @@ if (document.getElementById('clear-filters')) {
 function clearFilters() {
 
     // Reset the search query
+    TEXT_FILTERS.forEach(name => {
+        document.getElementById(name).value = "";
+    });
     let queryInput = document.querySelector('#query');
-    queryInput.value = "";
     // queryInput.dispatchEvent(new Event('input', {bubbles: true}));
 
     // Reset the publication type to its default value
@@ -219,18 +283,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (!on_explore_page()) return;
 
-    let urlParams = new URLSearchParams(window.location.search);
-    let queryParam = urlParams.get('query');
-
-    if (queryParam && queryParam.trim() !== '') {
-
-        const queryInput = document.getElementById('query');
-        queryInput.value = queryParam
-        queryInput.dispatchEvent(new Event('input', {bubbles: true}));
-        console.log("throw event");
-
-    } else {
-        const queryInput = document.getElementById('query');
-        queryInput.dispatchEvent(new Event('input', {bubbles: true}));
-    }
+    apply_url_filters();
+    document.getElementById('query').dispatchEvent(new Event('input', {bubbles: true}));
 });
