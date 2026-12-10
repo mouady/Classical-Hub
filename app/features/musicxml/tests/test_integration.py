@@ -269,16 +269,18 @@ def test_purge_qa_pre_datasets_removes_only_qa_pre_entries(test_app, clean_datab
         real_file.source_dataset_id = qa_ds.id
         db.session.commit()
 
-        qa_dir = tmp_path / "uploads" / f"user_{owner.id}" / f"dataset_{qa_ds.id}"
+        qa_ds_id = qa_ds.id
+        qa_file_id = qa_file.id
+        qa_dir = tmp_path / "uploads" / f"user_{owner.id}" / f"dataset_{qa_ds_id}"
         qa_dir.mkdir(parents=True, exist_ok=True)
         (qa_dir / "qa.uvl").write_text("features\n    Root\n", encoding="utf-8")
 
         removed = purge_qa_pre_datasets()
         assert removed == 1
         assert not qa_dir.exists()
-        assert DataSet.query.filter_by(id=qa_ds.id).first() is None
+        assert DataSet.query.filter_by(id=qa_ds_id).first() is None
         assert DSMetaData.query.filter_by(title="QA PRE - UVL - Colección curada").first() is None
-        assert Hubfile.query.filter_by(id=qa_file.id).first() is None
+        assert Hubfile.query.filter_by(id=qa_file_id).first() is None
         assert DataSet.query.count() == 7
         assert MusicXMLScore.query.count() == 6
 
