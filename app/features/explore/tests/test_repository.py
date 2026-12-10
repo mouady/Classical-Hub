@@ -9,6 +9,7 @@ from app.features.auth.models import User
 from app.features.dataset.models import Author, DataSet, DSMetaData, DSMetrics, PublicationType
 from app.features.explore.repositories import ExploreRepository
 from app.features.featuremodel.models import FeatureModel, FMMetaData
+from app.features.musicxml.models import MusicXMLScore
 
 pytestmark = pytest.mark.repository
 
@@ -405,3 +406,59 @@ def test_filters_left_empty_do_not_narrow_the_results(test_app, clean_database):
                 max_features=None,
             )
         ) == ["Home Banking", "Car Configurator", "Smart Home"]
+
+
+def test_advanced_filters_work_with_musicxml_datasets(test_app, clean_database):
+    with test_app.app_context():
+        _seed_advanced_corpus()
+        ds_meta_data = DSMetaData(
+            title="Bach Chorales",
+            description="Baroque vocal music corpus",
+            publication_type=PublicationType.BOOK,
+            dataset_doi="10.1234/bach",
+            tags="baroque,chorale",
+            ds_metrics=DSMetrics(number_of_models="2", number_of_features="0"),
+        )
+        db.session.add(ds_meta_data)
+        db.session.flush()
+        db.session.add(
+            Author(
+                name="Johann Sebastian Bach",
+                affiliation="Thomasschule Leipzig",
+                ds_meta_data_id=ds_meta_data.id,
+            )
+        )
+        dataset = DataSet(
+            user_id=_owner().id,
+            ds_meta_data_id=ds_meta_data.id,
+            dataset_type="musicxml",
+            created_at=datetime(2024, 2, 15, 10, 0),
+        )
+        db.session.add(dataset)
+        db.session.flush()
+        for idx in range(2):
+            db.session.add(
+                MusicXMLScore(
+                    data_set_id=dataset.id,
+                    filename=f"chorale_{idx}.musicxml",
+                    checksum=f"abc{idx}",
+                    size=1024,
+                    work_title=f"Chorale {idx}",
+                    composer="Bach",
+                )
+            )
+        db.session.commit()
+
+        repository = ExploreRepository()
+        assert _titles(repository.filter(dataset_type="musicxml")) == ["Bach Chorales"]
+        assert _titles(repository.filter(dataset_type="musicxml", min_models=2, max_models=2)) == ["Bach Chorales"]
+        assert _titles(repository.filter(dataset_type="musicxml", min_models=3)) == []
+        assert _titles(
+            repository.filter(
+                dataset_type="musicxml",
+                author="Leipzig",
+                tags=["baroque"],
+                date_from=date(2024, 2, 1),
+                date_to=date.max,
+            )
+        ) == ["Bach Chorales"]

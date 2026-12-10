@@ -1,103 +1,111 @@
 {% extends "base_template.html" %}
 
-
 {% block title %}User Profile{% endblock %}
 
 {% block content %}
 
-<h1 class="h3 mb-3">User profile</h1>
+<div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+    <div>
+        <h1 class="h2 mb-1">User profile</h1>
+        <p class="text-muted small mb-0">Your ClassicalHub researcher profile, security settings, and published datasets.</p>
+    </div>
+    <a href="{{ url_for('profile.edit_profile') }}" class="btn btn-outline-primary btn-sm">
+        <i data-feather="edit-3" class="center-button-icon"></i>
+        Edit profile
+    </a>
+</div>
+
+<div class="ch-section-divider"></div>
 
 {% include "_flash_messages.html" %}
 
 <div class="row">
 
-    <div class="col-12 col-md-8 col-lg-6"> 
+    <div class="col-12 col-md-9 col-lg-7">
 
-        <div class="card shadow-sm" > 
-            <div class="card-header card-dark"> 
-                <h5 class="card-title mb-0" style="color: white; font-size: 15px;">Profile Information</h5>
+        <div class="card shadow-sm">
+            <div class="card-header card-dark">
+                <h5 class="card-title mb-0" style="color: var(--ch-gold-light); font-size: 1rem;">Profile Information</h5>
             </div>
             <div class="card-body">
-                <p class="card-text h5"><i class="fa fa-user"></i> <strong>Name:</strong> {{user_profile.name}}</p>
-                <p class="card-text h5"><i class="fa fa-user-circle"></i> <strong>Surname:</strong> {{user_profile.surname}}</p>
-                <p class="card-text h5"><i class="fa fa-building"></i> <strong>Affiliation:</strong> {{user_profile.affiliation}}</p>
-                <p class="card-text h5"><i class="fa fa-id-card"></i> <strong>Orcid:</strong> {{user_profile.orcid}}</p>
-                <p class="card-text h5"><i class="fa fa-envelope"></i> <strong>Email:</strong> {{user.email}}</p>
-                <p class="card-text h5"><i class="fa fa-database"></i> <strong>Uploaded datasets:</strong> {{ total_datasets }} datasets</p>
-                <p class="card-text h5"><i class="fa fa-shield"></i> <strong>Two-factor authentication:</strong>
+                <p class="card-text mb-2"><strong>Name:</strong> {{ user_profile.name }}</p>
+                <p class="card-text mb-2"><strong>Surname:</strong> {{ user_profile.surname }}</p>
+                <p class="card-text mb-2"><strong>Affiliation:</strong> {{ user_profile.affiliation }}</p>
+                <p class="card-text mb-2"><strong>Orcid:</strong> {{ user_profile.orcid }}</p>
+                <p class="card-text mb-2"><strong>Email:</strong> {{ user.email }}</p>
+                <p class="card-text mb-2"><strong>Uploaded datasets:</strong> {{ total_datasets }} datasets</p>
+                <p class="card-text mb-3"><strong>Two-factor authentication:</strong>
                     <span id="two-factor-status">{{ "Enabled" if user.two_factor_enabled else "Disabled" }}</span>
                 </p>
                 {% if user.two_factor_enabled %}
                 <a id="disable-two-factor" class="btn btn-outline-danger btn-sm" href="{{ url_for('profile.two_factor_disable') }}">
+                    <i data-feather="shield-off" class="center-button-icon"></i>
                     Disable two-factor authentication
                 </a>
                 {% else %}
                 <a id="enable-two-factor" class="btn btn-primary btn-sm" href="{{ url_for('profile.two_factor_setup') }}">
+                    <i data-feather="shield" class="center-button-icon"></i>
                     Enable two-factor authentication
                 </a>
                 {% endif %}
             </div>
-            
         </div>
 
     </div>
 
 </div>
 
-<h1 class="h3 mb-3">User datasets</h1>
+<h2 class="h3 mb-3 mt-2">User datasets</h2>
 
     {% if datasets %}
     <div class="row">
         <div class="col-12">
             <div class="card shadow-sm">
-                <div class="card-body">
-                    <table class="table table-hover">
-                        <thead class="table-light">
-                            <tr>
-                                <th>Title</th>
-                                <th>Publication type</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                          
-                            {% for dataset in datasets %}
-                            <tr>
-                                <td>
-
-                                    {% if dataset.ds_meta_data.dataset_doi %}
-                                        <a href="{{ dataset.get_uvlhub_doi() }}">
-                                            {{ dataset.ds_meta_data.title }}
-                                        </a>
-                                    {% else %}
-                                        <a href="{{ url_for('dataset.get_unsynchronized_dataset', dataset_id=dataset.id) }}">
-                                            {{ dataset.ds_meta_data.title }}
-                                        </a>                                    
-                                    {% endif %}
-
-                                    
-                                </td>
-                                <td>{{ dataset.ds_meta_data.publication_type.name.replace('_', ' ').title() }}</td>
-                            </tr>
-                            {% else %}
-                          
-                            <tr>
-                                <td colspan="2">No datasets uploaded.</td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Title</th>
+                                    <th>Publication type</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for dataset in datasets %}
+                                <tr>
+                                    <td class="fw-semibold">
+                                        {% if dataset.ds_meta_data.dataset_doi %}
+                                            <a href="{{ dataset.get_uvlhub_doi() }}">
+                                                {{ dataset.ds_meta_data.title }}
+                                            </a>
+                                        {% else %}
+                                            <a href="{{ url_for('dataset.get_unsynchronized_dataset', dataset_id=dataset.id) }}">
+                                                {{ dataset.ds_meta_data.title }}
+                                            </a>
+                                        {% endif %}
+                                    </td>
+                                    <td>{{ dataset.ds_meta_data.publication_type.name.replace('_', ' ').title() }}</td>
+                                </tr>
+                                {% else %}
+                                <tr>
+                                    <td colspan="2">No datasets uploaded.</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
         </div>
     </div>
-    
-   <div class="row">
+
+    <div class="row">
         <div class="col-12">
-            <div class="d-flex justify-content-center mt-4">
+            <div class="d-flex justify-content-center mt-3">
                 <nav>
                     <ul class="pagination">
                         <li class="page-item {% if not pagination.has_prev %}disabled{% endif %}">
-                            <a class="page-link" href="{% if pagination.has_prev %}{{ url_for('profile.my_profile', page=pagination.prev_num) }}{% else %}# {% endif %}" aria-label="Previous">
+                            <a class="page-link" href="{% if pagination.has_prev %}{{ url_for('profile.my_profile', page=pagination.prev_num) }}{% else %}#{% endif %}" aria-label="Previous">
                                 &laquo;
                             </a>
                         </li>
@@ -109,7 +117,7 @@
                         </li>
                         {% endfor %}
                         <li class="page-item {% if not pagination.has_next %}disabled{% endif %}">
-                            <a class="page-link" href="{% if pagination.has_next %}{{ url_for('profile.my_profile', page=pagination.next_num) }}{% else %}# {% endif %}" aria-label="Next">
+                            <a class="page-link" href="{% if pagination.has_next %}{{ url_for('profile.my_profile', page=pagination.next_num) }}{% else %}#{% endif %}" aria-label="Next">
                                 &raquo;
                             </a>
                         </li>

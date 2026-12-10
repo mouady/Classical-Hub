@@ -4,13 +4,18 @@
 
 {% block content %}
 
-    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-        <h1 class="h2 mb-0"><b>Crear</b> dataset curado</h1>
-        <a href="/explore" class="btn btn-outline-secondary btn-sm" style="border-radius: 5px;">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+        <div>
+            <h1 class="h2 mb-1"><b>Crear</b> dataset curado</h1>
+            <p class="text-muted small mb-0">Combina modelos seleccionados de datasets publicados conservando su procedencia y DOI original.</p>
+        </div>
+        <a href="/explore" class="btn btn-outline-primary btn-sm">
             <i data-feather="search" class="center-button-icon"></i>
             Explorar datasets
         </a>
     </div>
+
+    <div class="ch-section-divider"></div>
 
     <div
         id="empty-selection-alert"
@@ -32,7 +37,7 @@
         {{ form.hidden_tag() }}
         {% set hide_inline_error = true %}
 
-        <div class="row">
+        <div class="row g-4">
             <div class="col-xl-6 col-lg-12 col-md-12 col-sm-12">
                 <div id="basic_info_form">
                     {% include "dataset/_metadata_fields.html" %}
@@ -41,11 +46,11 @@
 
             <div class="col-xl-6 col-lg-12 col-md-12 col-sm-12">
                 <div class="card">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <h2 class="h4 mb-0">Modelos seleccionados</h2>
+                        <span class="badge bg-primary" data-selection-count>{{ selected_models|length }}</span>
+                    </div>
                     <div class="card-body">
-                        <div class="d-flex justify-content-between align-items-center mb-3">
-                            <h2 class="h4 mb-0">Modelos seleccionados</h2>
-                            <span class="badge bg-primary" data-selection-count>{{ selected_models|length }}</span>
-                        </div>
 
                         <ul class="list-group" id="selected-models-list" {% if not selected_models %}style="display: none;"{% endif %}>
                             {% for model in selected_models %}
@@ -55,7 +60,7 @@
                             >
                                 <div>
                                     <div>
-                                        <i data-feather="file" class="center-button-icon"></i>
+                                        <i data-feather="file" class="center-button-icon" style="color: var(--ch-gold);"></i>
                                         <strong>{{ model.name }}</strong>
                                         <small class="text-muted">({{ model.formatted_size }})</small>
                                     </div>

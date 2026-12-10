@@ -200,6 +200,10 @@ def test_search_ignores_invalid_filter_values(test_app, test_client):
     _seed_corpus(test_app)
     assert _search(
         test_client,
+        query=None,
+        publication_type=None,
+        dataset_type=123,
+        sorting=None,
         author=None,
         tags=7,
         date_from="not-a-date",

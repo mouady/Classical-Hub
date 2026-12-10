@@ -1,18 +1,18 @@
 {% set profile = current_user.profile %}
-<div class="row">
 
-    <div class="col-12">
+<div class="card">
+    <div class="card-header">
+        <h2 class="h4 mb-0">Basic info</h2>
+    </div>
+    <div class="card-body">
+        <div class="row">
 
-        <h1 class="h3 mb-3">Basic info</h1>
-
-        <div class="row" style="padding-left: 2rem">
-
-            <div class="col-lg-6 col-xs-12 col-md-12">
+            <div class="col-12">
                 <div class="mb-3">
                     {{ form.title.label(class="form-label") }} *
-                    {{ form.title(class="form-control") }}
+                    {{ form.title(class="form-control", placeholder="Enter dataset title") }}
                     {% for error in form.title.errors %}
-                        <span style="color: red;">{{ error }}</span>
+                        <span class="text-danger small">{{ error }}</span>
                     {% endfor %}
                 </div>
             </div>
@@ -20,69 +20,72 @@
             <div class="col-12">
                 <div class="mb-3">
                     {{ form.desc.label(class="form-label") }} *
-                    {{ form.desc(rows=4, class="form-control") }}
+                    {{ form.desc(rows=4, class="form-control", placeholder="Describe the scores, models, or edition details") }}
                     {% for error in form.desc.errors %}
-                        <span style="color: red;">{{ error }}</span>
+                        <span class="text-danger small">{{ error }}</span>
                     {% endfor %}
                 </div>
             </div>
 
-            <div class="col-lg-6 col-6">
+            <div class="col-lg-6 col-12">
                 <div class="mb-3">
                     {{ form.publication_type.label(class="form-label") }}
-                    {{ form.publication_type(class="form-control") }}
+                    {{ form.publication_type(class="form-select") }}
                 </div>
-
             </div>
 
-            <div class="col-lg-6 col-6">
+            <div class="col-lg-6 col-12">
                 <div class="mb-3">
                     {{ form.publication_doi.label(class="form-label") }}
-                    {{ form.publication_doi(class="form-control") }}
+                    {{ form.publication_doi(class="form-control", placeholder="Optional related DOI") }}
                     {% for error in form.publication_doi.errors %}
-                        <span style="color: red;">{{ error }}</span>
+                        <span class="text-danger small">{{ error }}</span>
                     {% endfor %}
                 </div>
             </div>
 
-            <div class="col-6">
-                <div class="mb-3">
+            <div class="col-12">
+                <div class="mb-0">
                     {{ form.tags.label(class="form-label") }}
-                    {{ form.tags(class="form-control") }}
+                    {{ form.tags(class="form-control", placeholder="classical, piano, baroque, musicxml") }}
                     {% for error in form.tags.errors %}
-                        <span style="color: red;">{{ error }}</span>
+                        <span class="text-danger small">{{ error }}</span>
                     {% endfor %}
                 </div>
             </div>
 
         </div>
+    </div>
+</div>
 
-        <h1 class="h3 mb-3 mt-4">
-          Authors
-          <a href="#" data-bs-toggle="modal" data-bs-target="#infoModal" data-toggle="modal" data-target="#infoModal">
-            <i data-feather="info"></i> <!-- Using "info" because Feather lacks a specific icon for additional info -->
-          </a>
-        </h1>
+<div class="card">
+    <div class="card-header d-flex align-items-center justify-content-between">
+        <h2 class="h4 mb-0">Authors</h2>
+        <a href="#" class="text-muted" data-bs-toggle="modal" data-bs-target="#infoModal" data-toggle="modal" data-target="#infoModal" title="Author notice">
+            <i data-feather="info" style="width: 17px; height: 17px;"></i>
+        </a>
+    </div>
+    <div class="card-body">
 
         <!-- Modal -->
         <div class="modal fade" id="infoModal" tabindex="-1" role="dialog" aria-labelledby="infoModalLabel" aria-hidden="true" style="display: none">
-          <div class="modal-dialog" role="document">
-            <div class="modal-content">
-              <div class="modal-header">
-                <h5 class="modal-title" id="infoModalLabel">Información Importante</h5>
-                <button type="button" class="btn-close close" data-bs-dismiss="modal" data-dismiss="modal" aria-label="Close"></button>
-              </div>
-              <div class="modal-body">
-                ¡Cuidado! Los autores no se pueden editar una vez que el dataset se haya subido a UVLHub. Esta funcionalidad estará disponible para futuras versiones.
-              </div>
-              <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" data-dismiss="modal">Cerrar</button>
-              </div>
+            <div class="modal-dialog" role="document">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="infoModalLabel">Información Importante</h5>
+                        <button type="button" class="btn-close close" data-bs-dismiss="modal" data-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        ¡Cuidado! Los autores no se pueden editar una vez que el dataset se haya subido a ClassicalHub. Esta funcionalidad estará disponible para futuras versiones.
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" data-dismiss="modal">Cerrar</button>
+                    </div>
+                </div>
             </div>
-          </div>
         </div>
 
-        <div class="row" style="padding-left: 2rem">
+        <div class="row">
 
             <div class="col-lg-6 col-12 mb-3">
                 <label class="form-label">Author name</label>
@@ -104,18 +107,16 @@
             </div>
 
             <div class="col-12">
-
-                <div class="mb-3">
-
+                <div class="mb-0">
                     <div id="authors">
                         {% for subform in form.authors %}
                         <div class="row author"
-                             style="border:2px dotted #ccc;border-radius:10px;padding:10px;margin:10px 0; background-color: white">
+                             style="border: 1px dashed var(--ch-border-strong); border-radius: 10px; padding: 12px; margin: 10px 0; background-color: var(--ch-ivory);">
                             <div class="col-lg-6 col-12 mb-3">
                                 {{ subform.form.name.label(class="form-label") }} *
                                 {{ subform.form.name(class="form-control") }}
                                 {% for error in subform.form.name.errors %}
-                                    <span style="color: red;">{{ error }}</span>
+                                    <span class="text-danger small">{{ error }}</span>
                                 {% endfor %}
                             </div>
 
@@ -123,7 +124,7 @@
                                 {{ subform.form.affiliation.label(class="form-label") }}
                                 {{ subform.form.affiliation(class="form-control") }}
                                 {% for error in subform.form.affiliation.errors %}
-                                    <span style="color: red;">{{ error }}</span>
+                                    <span class="text-danger small">{{ error }}</span>
                                 {% endfor %}
                             </div>
 
@@ -131,34 +132,32 @@
                                 {{ subform.form.orcid.label(class="form-label") }}
                                 {{ subform.form.orcid(class="form-control") }}
                                 {% for error in subform.form.orcid.errors %}
-                                    <span style="color: red;">{{ error }}</span>
+                                    <span class="text-danger small">{{ error }}</span>
                                 {% endfor %}
                             </div>
 
-                            <div class="col-12 mb-2">
-                                <button type="button" class="btn btn-danger btn-sm remove-author-btn">Remove author</button>
+                            <div class="col-12 mb-1">
+                                <button type="button" class="btn btn-outline-danger btn-sm remove-author-btn">Remove author</button>
                             </div>
                         </div>
                         {% endfor %}
                     </div>
-                    <button type="button" class="btn btn-secondary" id="add_author">Add author
+                    <button type="button" class="btn btn-outline-primary btn-sm" id="add_author">
+                        <i data-feather="user-plus" class="center-button-icon"></i>
+                        Add author
                     </button>
-
                 </div>
-
             </div>
-
 
         </div>
 
     </div>
-
 </div>
 
 {% if error and not hide_inline_error %}
 <div class="row">
-    <div class="mt-3 col-lg-6 col-12">
-        <span style="color: red;">{{ error }}</span>
+    <div class="mt-2 col-12">
+        <div class="alert alert-danger py-2">{{ error }}</div>
     </div>
 </div>
 {% endif %}

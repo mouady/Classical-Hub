@@ -93,6 +93,37 @@ def test_get_uvlhub_doi_builds_a_url_from_the_configured_domain(test_app, clean_
         assert DataSetService().get_uvlhub_doi(dataset) == "http://uvlhub.test/doi/10.1234/published"
 
 
+def test_get_uvlhub_doi_uses_https_for_forwarded_https_requests(test_app, clean_database, monkeypatch):
+    monkeypatch.setenv("DOMAIN", "pre-classical-hub.onrender.com")
+    with test_app.test_request_context("/", headers={"X-Forwarded-Proto": "https"}):
+        owner = _make_user("https-owner@example.com")
+        dataset = _make_dataset(owner, title="Published HTTPS", doi="10.1234/published")
+
+        doi_url = DataSetService().get_uvlhub_doi(dataset)
+        assert doi_url == "https://pre-classical-hub.onrender.com/doi/10.1234/published"
+
+
+def test_get_uvlhub_doi_preserves_explicit_scheme_and_strips_trailing_slash(test_app, clean_database, monkeypatch):
+    monkeypatch.setenv("DOMAIN", "https://pre-classical-hub.onrender.com/")
+    with test_app.app_context():
+        owner = _make_user("scheme-owner@example.com")
+        dataset = _make_dataset(owner, title="Published Scheme", doi="10.1234/published")
+
+        doi_url = DataSetService().get_uvlhub_doi(dataset)
+        assert doi_url == "https://pre-classical-hub.onrender.com/doi/10.1234/published"
+
+
+def test_get_uvlhub_doi_uses_https_in_production_without_request(test_app, clean_database, monkeypatch):
+    monkeypatch.setenv("DOMAIN", "pre-classical-hub.onrender.com")
+    monkeypatch.setenv("FLASK_ENV", "production")
+    with test_app.app_context():
+        owner = _make_user("prod-owner@example.com")
+        dataset = _make_dataset(owner, title="Published Prod", doi="10.1234/published")
+
+        doi_url = DataSetService().get_uvlhub_doi(dataset)
+        assert doi_url == "https://pre-classical-hub.onrender.com/doi/10.1234/published"
+
+
 def test_dsmetadata_service_updates_and_finds_by_doi(test_app, clean_database):
     with test_app.app_context():
         owner = _make_user("owner@example.com")

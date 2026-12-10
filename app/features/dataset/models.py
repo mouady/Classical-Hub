@@ -70,16 +70,29 @@ class DataSet(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
 
     ds_meta_data_id = db.Column(db.Integer, db.ForeignKey("ds_meta_data.id"), nullable=False)
+    dataset_type = db.Column(db.String(32), nullable=False, server_default="uvl", default="uvl")
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
 
     ds_meta_data = db.relationship("DSMetaData", backref=db.backref("data_set", uselist=False))
     feature_models = db.relationship("FeatureModel", backref="data_set", lazy=True, cascade="all, delete")
+    musicxml_scores = db.relationship("MusicXMLScore", backref="data_set", lazy=True, cascade="all, delete-orphan")
 
     def name(self):
         return self.ds_meta_data.title
 
+    def is_musicxml(self) -> bool:
+        return (getattr(self, "dataset_type", None) or "uvl") == "musicxml"
+
+    def get_dataset_type_label(self) -> str:
+        from app.features.dataset.dataset_types import get_dataset_type
+
+        dtype_name = getattr(self, "dataset_type", None) or "uvl"
+        dtype = get_dataset_type(dtype_name)
+        return dtype.label if dtype else dtype_name.upper()
+
     def files(self):
-        return [file for fm in self.feature_models for file in fm.files]
+        scores = list(getattr(self, "musicxml_scores", None) or [])
+        return [file for fm in self.feature_models for file in fm.files] + scores
 
     def delete(self):
         db.session.delete(self)
@@ -114,10 +127,12 @@ class DataSet(db.Model):
         return f"{base_url}/records/{self.ds_meta_data.deposition_id}"
 
     def get_files_count(self):
-        return sum(len(fm.files) for fm in self.feature_models)
+        scores = getattr(self, "musicxml_scores", None) or []
+        return sum(len(fm.files) for fm in self.feature_models) + len(scores)
 
     def get_file_total_size(self):
-        return sum(file.size for fm in self.feature_models for file in fm.files)
+        scores = getattr(self, "musicxml_scores", None) or []
+        return sum(file.size for fm in self.feature_models for file in fm.files) + sum(s.size for s in scores)
 
     def get_file_total_size_for_human(self):
         from app.features.dataset.services import SizeService
@@ -130,9 +145,15 @@ class DataSet(db.Model):
         return DataSetService().get_uvlhub_doi(self)
 
     def to_dict(self):
+        scores = getattr(self, "musicxml_scores", None) or []
+        files = [file.to_dict() for fm in self.feature_models for file in fm.files] + [
+            score.to_dict() for score in scores
+        ]
         return {
             "title": self.ds_meta_data.title,
             "id": self.id,
+            "dataset_type": getattr(self, "dataset_type", None) or "uvl",
+            "dataset_type_label": self.get_dataset_type_label(),
             "created_at": self.created_at,
             "created_at_timestamp": int(self.created_at.timestamp()),
             "description": self.ds_meta_data.description,
@@ -144,7 +165,8 @@ class DataSet(db.Model):
             "url": self.get_uvlhub_doi(),
             "download": f'{request.host_url.rstrip("/")}/dataset/download/{self.id}',
             "zenodo": self.get_zenodo_url(),
-            "files": [file.to_dict() for fm in self.feature_models for file in fm.files],
+            "files": files,
+            "scores": [score.to_dict() for score in scores],
             "files_count": self.get_files_count(),
             "total_size_in_bytes": self.get_file_total_size(),
             "total_size_in_human_format": self.get_file_total_size_for_human(),

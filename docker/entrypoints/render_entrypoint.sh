@@ -57,6 +57,9 @@ else
     flask db upgrade
 fi
 
+# Idempotently populate the classical MusicXML catalog and restore missing files on ephemeral disks.
+python -c "from app.features.musicxml.seeders import ensure_classical_catalog; ensure_classical_catalog()"
+
 # Render can override the default HTTP port with PORT.
 if [ "${FAKENODO_PRE_ENABLED:-}" = "1" ]; then
     # Keep mock state in one process and let loopback HTTP requests run concurrently.

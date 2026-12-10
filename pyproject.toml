@@ -13,6 +13,7 @@ features = [
     "featuremodel",
     "flamapy",
     "hubfile",
+    "musicxml",
     "profile",
     "public",
     "team",

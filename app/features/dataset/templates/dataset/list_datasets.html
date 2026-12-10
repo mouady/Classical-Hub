@@ -4,81 +4,97 @@
 
 {% block content %}
 
-    <h1 class="h3 mb-3">My datasets</h1>
+    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+        <div>
+            <h1 class="h2 mb-1">My datasets</h1>
+            <p class="text-muted small mb-0">Manage your synchronized collections and local drafts on ClassicalHub.</p>
+        </div>
+        <a href="{{ url_for('dataset.create_dataset') }}" class="btn btn-primary btn-sm">
+            <i data-feather="upload" class="center-button-icon"></i>
+            Upload dataset
+        </a>
+    </div>
+
+    <div class="ch-section-divider"></div>
 
     {% if datasets %}
-        <div class=" col-12">
+        <div class="col-12">
             <div class="card">
-
-                <div class="card-body">
-                    <table class="table">
-                        <thead>
-                        <tr>
-                            <th>Title</th>
-                            <th>Description</th>
-                            <th>Publication type</th>
-                            <th>Dataset DOI</th>
-                            <th>Options</th>
-                        </tr>
-                        </thead>
-                        <tbody>
-                        {% for dataset in datasets %}
-                            <tr>
-                                <td>
-                                    <a href="{{ dataset.get_uvlhub_doi() }}">
-                                        {{ dataset.ds_meta_data.title }}
-                                    </a>
-                                </td>
-                                <td>{{ dataset.ds_meta_data.description }}</td>
-                                <td>{{ dataset.ds_meta_data.publication_type.name.replace('_', ' ').title() }}</td>
-                                <td><a href="{{ dataset.get_uvlhub_doi() }}"
-                                       target="_blank">{{ dataset.get_uvlhub_doi() }}</a></td>
-                                <td>
-                                    <a href="{{ dataset.get_uvlhub_doi() }}">
-                                        <i data-feather="eye"></i>
-                                    </a>
-                                    <a href="{{ url_for('dataset.download_dataset', dataset_id=dataset.id) }}">
-                                        <i data-feather="download"></i>
-                                    </a>
-                                </td>
-                            </tr>
-                        {% endfor %}
-                        </tbody>
-                    </table>
+                <div class="card-header">
+                    <h5 class="card-title mb-0">Synchronized datasets</h5>
                 </div>
-
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0">
+                            <thead>
+                            <tr>
+                                <th>Title</th>
+                                <th>Description</th>
+                                <th>Publication type</th>
+                                <th>Dataset DOI</th>
+                                <th>Options</th>
+                            </tr>
+                            </thead>
+                            <tbody>
+                            {% for dataset in datasets %}
+                                <tr>
+                                    <td class="fw-semibold">
+                                        <a href="{{ dataset.get_uvlhub_doi() }}">
+                                            {{ dataset.ds_meta_data.title }}
+                                        </a>
+                                    </td>
+                                    <td>{{ dataset.ds_meta_data.description }}</td>
+                                    <td>{{ dataset.ds_meta_data.publication_type.name.replace('_', ' ').title() }}</td>
+                                    <td>
+                                        <a href="{{ dataset.get_uvlhub_doi() }}" target="_blank" rel="noopener noreferrer" class="small font-monospace">
+                                            {{ dataset.get_uvlhub_doi() }}
+                                        </a>
+                                    </td>
+                                    <td class="text-nowrap">
+                                        <a href="{{ dataset.get_uvlhub_doi() }}" class="btn btn-outline-secondary btn-sm me-1" title="View dataset">
+                                            <i data-feather="eye"></i>
+                                        </a>
+                                        <a href="{{ url_for('dataset.download_dataset', dataset_id=dataset.id) }}" class="btn btn-outline-primary btn-sm" title="Download dataset">
+                                            <i data-feather="download"></i>
+                                        </a>
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
             </div>
-
         </div>
     {% else %}
-        <div class="col-12 col-md-6">
+        <div class="col-12 col-md-7">
             <div class="card">
                 <div class="card-header">
                     <h5 class="card-title mb-0">No datasets found</h5>
                 </div>
                 <div class="card-body">
-                    <p class="card-text">
-                        You have not created any dataset synchronized with Zenodo, are you up for it?
+                    <p class="card-text text-muted">
+                        You have not published any dataset synchronized with Zenodo yet. Start by uploading classical MusicXML scores or UVL models.
                     </p>
                     <a href="{{ url_for('dataset.create_dataset') }}" class="btn btn-primary">
-                        Upload dataset</a>
+                        <i data-feather="upload" class="center-button-icon"></i>
+                        Upload dataset
+                    </a>
                 </div>
             </div>
         </div>
     {% endif %}
 
-    <div class="row">
-
-
-        <div class="col-12">
-            {% if local_datasets %}
+    {% if local_datasets %}
+        <div class="row mt-2">
+            <div class="col-12">
                 <div class="card">
-                    <div class="card-body">
-                        <div class="card-header">
-                            <h5 class="card-title">Unsynchronized datasets</h5>
-                        </div>
-                        <div class="card-body">
-                            <table class="table">
+                    <div class="card-header">
+                        <h5 class="card-title mb-0">Unsynchronized datasets</h5>
+                    </div>
+                    <div class="card-body p-0">
+                        <div class="table-responsive">
+                            <table class="table table-hover mb-0">
                                 <thead>
                                 <tr>
                                     <th>Title</th>
@@ -90,18 +106,18 @@
                                 <tbody>
                                 {% for local_dataset in local_datasets %}
                                     <tr>
-                                        <td>
+                                        <td class="fw-semibold">
                                             <a href="{{ url_for('dataset.get_unsynchronized_dataset', dataset_id=local_dataset.id) }}">
                                                 {{ local_dataset.ds_meta_data.title }}
                                             </a>
                                         </td>
                                         <td>{{ local_dataset.ds_meta_data.description }}</td>
                                         <td>{{ local_dataset.ds_meta_data.publication_type.name.replace('_', ' ').title() }}</td>
-                                        <td>
-                                            <a href="{{ url_for('dataset.get_unsynchronized_dataset', dataset_id=local_dataset.id) }}">
+                                        <td class="text-nowrap">
+                                            <a href="{{ url_for('dataset.get_unsynchronized_dataset', dataset_id=local_dataset.id) }}" class="btn btn-outline-secondary btn-sm me-1" title="View draft">
                                                 <i data-feather="eye"></i>
                                             </a>
-                                            <a href="{{ url_for('dataset.download_dataset', dataset_id=local_dataset.id) }}">
+                                            <a href="{{ url_for('dataset.download_dataset', dataset_id=local_dataset.id) }}" class="btn btn-outline-primary btn-sm" title="Download draft">
                                                 <i data-feather="download"></i>
                                             </a>
                                         </td>
@@ -112,7 +128,8 @@
                         </div>
                     </div>
                 </div>
-            {% endif %}
+            </div>
         </div>
+    {% endif %}
 
 {% endblock %}

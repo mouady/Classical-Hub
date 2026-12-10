@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 
 from splent_framework.services.BaseService import BaseService
 
@@ -14,6 +14,8 @@ def parse_tags(value):
 
 
 def parse_date(value):
+    if isinstance(value, datetime):
+        return value.date()
     if isinstance(value, date):
         return value
     if not isinstance(value, str):
@@ -50,7 +52,8 @@ class ExploreService(BaseService):
         query="",
         sorting="newest",
         publication_type="any",
-        tags=[],
+        tags=None,
+        dataset_type="any",
         author="",
         date_from=None,
         date_to=None,
@@ -61,10 +64,11 @@ class ExploreService(BaseService):
         **kwargs,
     ):
         return self.repository.filter(
-            query,
-            sorting,
-            publication_type,
+            parse_text(query),
+            parse_text(sorting).lower() or "newest",
+            parse_text(publication_type).lower() or "any",
             parse_tags(tags),
+            dataset_type=parse_text(dataset_type).lower() or "any",
             author=parse_text(author),
             date_from=parse_date(date_from),
             date_to=parse_date(date_to),
