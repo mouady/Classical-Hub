@@ -10,6 +10,13 @@ from splent_framework.services.BaseService import BaseService
 
 from app.features.auth.services import AuthenticationService
 from app.features.dataset.dataset_types import DEFAULT_DATASET_TYPE, get_dataset_type
+from app.features.dataset.importers import (
+    GitHubModelImporter,
+    ImportReport,
+    ModelImportError,
+    ZipModelImporter,
+    store_validated_model,
+)
 from app.features.dataset.models import DataSet, DSMetaData, DSViewRecord, PublicationType
 from app.features.dataset.repositories import (
     AuthorRepository,
@@ -321,30 +328,10 @@ class DataSetService(BaseService):
         if not file or not dataset_type.accepts(file.filename):
             return {"status": "error", "code": 400, "message": "No valid file"}
 
-        temp_folder = current_user.temp_folder()
-        os.makedirs(temp_folder, exist_ok=True)
-
-        filename = file.filename
-        target = os.path.join(temp_folder, filename)
-        if os.path.exists(target):
-            base, ext = os.path.splitext(filename)
-            i = 1
-            while os.path.exists(os.path.join(temp_folder, f"{base} ({i}){ext}")):
-                i += 1
-            filename = f"{base} ({i}){ext}"
-            target = os.path.join(temp_folder, filename)
-
-        try:
-            file.save(target)
-        except Exception as exc:
-            return {"status": "error", "code": 500, "message": str(exc)}
-
-        try:
-            errors = dataset_type.validate(target)
-        except Exception as exc:
-            errors = [str(exc)]
+        stored_name, errors = store_validated_model(
+            current_user.temp_folder(), os.path.basename(file.filename), dataset_type, file.save
+        )
         if errors:
-            os.remove(target)
             return {
                 "status": "error",
                 "code": 400,
@@ -356,15 +343,50 @@ class DataSetService(BaseService):
             "status": "ok",
             "code": 200,
             "message": f"{dataset_type.label} uploaded and validated successfully",
-            "filename": filename,
+            "filename": stored_name,
         }
+
+    def import_models_from_zip(self, file, current_user, dataset_type_name: str = DEFAULT_DATASET_TYPE) -> dict:
+        dataset_type = get_dataset_type(dataset_type_name)
+        if dataset_type is None:
+            return {"status": "error", "code": 400, "message": f"Unknown dataset type: {dataset_type_name}"}
+        if not file or not file.filename or not file.filename.lower().endswith(".zip"):
+            return {"status": "error", "code": 400, "message": "Select a .zip file to import"}
+
+        importer = ZipModelImporter(dataset_type, current_user.temp_folder())
+        return self._import_result(dataset_type, lambda: importer.import_archive(file.stream))
+
+    def import_models_from_github(
+        self, url, branch, folder, current_user, dataset_type_name: str = DEFAULT_DATASET_TYPE
+    ) -> dict:
+        dataset_type = get_dataset_type(dataset_type_name)
+        if dataset_type is None:
+            return {"status": "error", "code": 400, "message": f"Unknown dataset type: {dataset_type_name}"}
+
+        importer = GitHubModelImporter(ZipModelImporter(dataset_type, current_user.temp_folder()))
+        return self._import_result(dataset_type, lambda: importer.import_repository(url, branch, folder))
+
+    @staticmethod
+    def _import_result(dataset_type, run_import) -> dict:
+        try:
+            report = run_import()
+        except ModelImportError as exc:
+            return {"status": "error", "code": 400, "message": str(exc), **ImportReport().as_dict()}
+
+        imported = len(report.imported)
+        message = f"{imported} {dataset_type.label} model(s) imported, {len(report.rejected)} rejected"
+        if report.ignored:
+            message += f", {len(report.ignored)} other file(s) ignored"
+        if not imported:
+            return {"status": "error", "code": 400, "message": message, **report.as_dict()}
+        return {"status": "ok", "code": 200, "message": message, **report.as_dict()}
 
     def delete_temp_file(self, filename: str, current_user) -> dict:
         """Remove a previously-uploaded file from the user's temp folder."""
         if not filename:
             return {"status": "error", "code": 400, "error": "Error: filename missing"}
-        target = os.path.join(current_user.temp_folder(), filename)
-        if not os.path.exists(target):
+        target = os.path.join(current_user.temp_folder(), os.path.basename(filename))
+        if not os.path.isfile(target):
             return {"status": "error", "code": 404, "error": "Error: File not found"}
         os.remove(target)
         return {"status": "ok", "code": 200, "message": "File deleted successfully"}

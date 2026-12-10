@@ -242,6 +242,54 @@ def test_save_temp_file_rejects_and_discards_invalid_uvl(test_app, clean_databas
         assert os.listdir(owner.temp_folder()) == []
 
 
+def test_save_temp_file_keeps_path_like_filenames_inside_the_temp_folder(
+    test_app, clean_database, monkeypatch, tmp_path
+):
+    monkeypatch.chdir(tmp_path)
+    with test_app.app_context():
+        owner = _make_user("owner@example.com")
+        service = DataSetService()
+
+        result = service.save_temp_file(_uvl_upload("../../escape.uvl"), owner)
+
+        assert result["filename"] == "escape.uvl"
+        assert os.listdir(owner.temp_folder()) == ["escape.uvl"]
+        assert not (tmp_path / "escape.uvl").exists()
+        assert service.delete_temp_file("../../escape.uvl", owner)["code"] == 200
+        assert os.listdir(owner.temp_folder()) == []
+
+
+def test_import_models_from_zip_stores_valid_models_in_the_temp_folder(test_app, clean_database, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    buffer = BytesIO()
+    with ZipFile(buffer, "w") as archive:
+        archive.writestr("model.uvl", "features\n\tRoot\n")
+        archive.writestr("broken.uvl", "this is { not uvl\n")
+    buffer.seek(0)
+    with test_app.app_context():
+        owner = _make_user("owner@example.com")
+
+        result = DataSetService().import_models_from_zip(FileStorage(stream=buffer, filename="models.zip"), owner)
+
+        assert result["code"] == 200
+        assert result["imported"] == ["model.uvl"]
+        assert [item["file"] for item in result["rejected"]] == ["broken.uvl"]
+        assert os.listdir(owner.temp_folder()) == ["model.uvl"]
+
+
+def test_import_models_rejects_unknown_dataset_types(test_app, clean_database, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    with test_app.app_context():
+        owner = _make_user("owner@example.com")
+        service = DataSetService()
+
+        from_zip = service.import_models_from_zip(_uvl_upload("models.zip"), owner, "unknown")
+        from_github = service.import_models_from_github("https://github.com/o/r", "", "", owner, "unknown")
+
+        assert from_zip["code"] == from_github["code"] == 400
+        assert from_zip["message"] == from_github["message"] == "Unknown dataset type: unknown"
+
+
 def test_save_temp_file_rejects_unknown_dataset_types(test_app, clean_database, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     with test_app.app_context():
