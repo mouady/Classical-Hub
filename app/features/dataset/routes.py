@@ -16,7 +16,7 @@ from flask import (
 from flask_login import current_user, login_required
 
 from app.features.dataset import dataset_bp
-from app.features.dataset.dataset_types import DEFAULT_DATASET_TYPE, get_dataset_type
+from app.features.dataset.dataset_types import DEFAULT_DATASET_TYPE, dataset_types, get_dataset_type
 from app.features.dataset.forms import CuratedDataSetForm, DataSetForm
 from app.features.dataset.services import (
     DataSetService,
@@ -47,10 +47,15 @@ def inject_model_selection():
 @dataset_bp.route("/dataset/upload", methods=["GET"])
 @login_required
 def create_dataset():
+    requested_type = (request.args.get("type") or DEFAULT_DATASET_TYPE).strip().lower()
+    selected_type = get_dataset_type(requested_type) or get_dataset_type(DEFAULT_DATASET_TYPE)
+    form = DataSetForm()
+    form.dataset_type.data = selected_type.name
     return render_template(
         "dataset/upload_dataset.html",
-        form=DataSetForm(),
-        dataset_type=get_dataset_type(DEFAULT_DATASET_TYPE),
+        form=form,
+        dataset_type=selected_type,
+        available_types=dataset_types(),
     )
 
 
@@ -81,7 +86,7 @@ def upload():
     dataset_type_name = request.form.get("dataset_type", DEFAULT_DATASET_TYPE)
     result = dataset_service.save_temp_file(request.files.get("file"), current_user, dataset_type_name)
     payload = {"message": result["message"]}
-    for key in ("filename", "errors"):
+    for key in ("filename", "errors", "metadata"):
         if key in result:
             payload[key] = result[key]
     return jsonify(payload), result["code"]

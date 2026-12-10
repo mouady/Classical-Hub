@@ -4,7 +4,19 @@
 
 {% block content %}
 
-    <h1 class="h2 mb-3"><b>Upload</b> dataset</h1>
+    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+        <h1 class="h2 mb-0"><b>Upload</b> dataset</h1>
+        {% if available_types and available_types|length > 1 %}
+        <div class="btn-group" role="group" aria-label="Dataset type selector">
+            {% for dtype in available_types %}
+            <a href="{{ url_for('dataset.create_dataset', type=dtype.name) }}"
+               class="btn btn-sm {% if dtype.name == dataset_type.name %}btn-primary{% else %}btn-outline-primary{% endif %}">
+                {{ dtype.label }}
+            </a>
+            {% endfor %}
+        </div>
+        {% endif %}
+    </div>
 
     <div class="row">
         <div class="col-12 mb-3">
@@ -39,6 +51,7 @@
             <div id="basic_info_form">
 
                 {{ form.hidden_tag() }}
+                <input type="hidden" name="dataset_type" value="{{ dataset_type.name }}">
                 {% include "dataset/_metadata_fields.html" %}
 
             </div>
@@ -46,7 +59,7 @@
 
         <div class="col-xl-6 col-lg-12 col-md-12 col-sm-12">
 
-            <h1 class="h3 mb-3 mt-2">{{ dataset_type.label }} models</h1>
+            <h1 class="h3 mb-3 mt-2">{{ dataset_type.label }} {% if dataset_type.name == 'musicxml' %}scores{% else %}models{% endif %}</h1>
 
             <div id="uploaded_models_form" style="padding-left: 2rem">
 
@@ -162,7 +175,7 @@
 
                                         }
                                     };
-                                    xhr.send(JSON.stringify({file: file.name}));
+                                    xhr.send(JSON.stringify({file: response.filename}));
                                 }.bind(this));
 
                                 /*
@@ -175,16 +188,48 @@
 
                                 /*
                                     ##########################################
-                                    UVL FORM
+                                    TYPE-SPECIFIC FORM
                                     ##########################################
                                 */
 
-                                // create specific form for UVL
                                 let formContainer = document.createElement('div');
                                 formContainer.id = formUniqueId + "_form";
                                 formContainer.classList.add('uvl_form', "mt-3");
                                 formContainer.style.display = "none";
 
+                                if ('{{ dataset_type.name }}' === 'musicxml') {
+                                    const meta = response.metadata || {};
+                                    const safe = (v) => String(v == null ? '' : v)
+                                        .replace(/&/g, '&amp;')
+                                        .replace(/</g, '&lt;')
+                                        .replace(/>/g, '&gt;')
+                                        .replace(/"/g, '&quot;');
+                                    formContainer.style.display = "block";
+                                    formButton.innerHTML = 'Hide info';
+                                    formContainer.innerHTML = `
+                                        <div class="row">
+                                            <input type="hidden" value="${safe(response.filename)}" name="musicxml_files-${formUniqueId}-filename">
+                                            <div class="col-12 mb-2 small text-muted">
+                                                ${meta.key_signature ? `<span class="badge bg-info text-dark me-1">Key: ${safe(meta.key_signature)}</span>` : ''}
+                                                ${meta.time_signature ? `<span class="badge bg-info text-dark me-1">Time: ${safe(meta.time_signature)}</span>` : ''}
+                                                ${meta.part_count != null ? `<span class="badge bg-secondary me-1">Parts: ${safe(meta.part_count)}</span>` : ''}
+                                                ${meta.measure_count != null ? `<span class="badge bg-secondary">Measures: ${safe(meta.measure_count)}</span>` : ''}
+                                            </div>
+                                            <div class="col-lg-6 col-12">
+                                                <div class="mb-3">
+                                                    <label class="form-label">Work title</label>
+                                                    <input type="text" class="form-control" name="musicxml_files-${formUniqueId}-work_title" value="${safe(meta.work_title)}">
+                                                </div>
+                                            </div>
+                                            <div class="col-lg-6 col-12">
+                                                <div class="mb-3">
+                                                    <label class="form-label">Composer</label>
+                                                    <input type="text" class="form-control" name="musicxml_files-${formUniqueId}-composer" value="${safe(meta.composer)}">
+                                                </div>
+                                            </div>
+                                        </div>
+                                    `;
+                                } else {
                                 formContainer.innerHTML = `
                                     <div class="row">
                                         <input type="hidden" value="${response.filename}" name="feature_models-${formUniqueId}-uvl_filename">
@@ -258,6 +303,7 @@
                                         </div>
                                     </div>
                                     `;
+                                }
 
                                 listItem.appendChild(formContainer);
                                 fileList.appendChild(listItem);

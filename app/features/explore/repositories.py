@@ -6,13 +6,14 @@ from sqlalchemy import or_
 
 from app.features.dataset.models import Author, DataSet, DSMetaData, PublicationType
 from app.features.featuremodel.models import FeatureModel, FMMetaData
+from app.features.musicxml.models import MusicXMLScore
 
 
 class ExploreRepository(BaseRepository):
     def __init__(self):
         super().__init__(DataSet)
 
-    def filter(self, query="", sorting="newest", publication_type="any", tags=[], **kwargs):
+    def filter(self, query="", sorting="newest", publication_type="any", tags=[], dataset_type="any", **kwargs):
         # Normalize and remove unwanted characters
         normalized_query = unidecode.unidecode(query).lower()
         cleaned_query = re.sub(r'[,.":\'()\[\]^;!¡¿?]', "", normalized_query)
@@ -29,16 +30,26 @@ class ExploreRepository(BaseRepository):
             filters.append(FMMetaData.description.ilike(f"%{word}%"))
             filters.append(FMMetaData.publication_doi.ilike(f"%{word}%"))
             filters.append(FMMetaData.tags.ilike(f"%{word}%"))
+            filters.append(MusicXMLScore.filename.ilike(f"%{word}%"))
+            filters.append(MusicXMLScore.work_title.ilike(f"%{word}%"))
+            filters.append(MusicXMLScore.composer.ilike(f"%{word}%"))
+            filters.append(MusicXMLScore.key_signature.ilike(f"%{word}%"))
             filters.append(DSMetaData.tags.ilike(f"%{word}%"))
 
         datasets = (
             self.model.query.join(DataSet.ds_meta_data)
-            .join(DSMetaData.authors)
-            .join(DataSet.feature_models)
-            .join(FeatureModel.fm_meta_data)
-            .filter(or_(*filters))
+            .outerjoin(DSMetaData.authors)
+            .outerjoin(DataSet.feature_models)
+            .outerjoin(FeatureModel.fm_meta_data)
+            .outerjoin(DataSet.musicxml_scores)
             .filter(DSMetaData.dataset_doi.isnot(None))  # Exclude datasets with empty dataset_doi
         )
+
+        if filters:
+            datasets = datasets.filter(or_(*filters))
+
+        if dataset_type and dataset_type != "any":
+            datasets = datasets.filter(DataSet.dataset_type == dataset_type.strip().lower())
 
         if publication_type != "any":
             matching_type = None
@@ -52,6 +63,8 @@ class ExploreRepository(BaseRepository):
 
         if tags:
             datasets = datasets.filter(or_(*(DSMetaData.tags.ilike(f"%{tag}%") for tag in tags)))
+
+        datasets = datasets.distinct()
 
         # Order by created_at
         if sorting == "oldest":

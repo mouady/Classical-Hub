@@ -27,7 +27,7 @@
         </a>
     </div>
 
-    {% if current_user.is_authenticated and dataset.ds_meta_data.dataset_doi %}
+    {% if current_user.is_authenticated and dataset.ds_meta_data.dataset_doi and not dataset.is_musicxml() %}
     <div class="col-md-6 col-12 text-md-end">
         <button
             type="button"
@@ -70,6 +70,7 @@
                 <div class="d-flex align-items-center justify-content-between">
                     <h1><b>{{ dataset.ds_meta_data.title }}</b></h1>
                     <div>
+                        <span class="badge bg-info text-dark me-1">{{ dataset.get_dataset_type_label() }}</span>
                         <span class="badge bg-secondary">{{ dataset.get_cleaned_publication_type() }}</span>
                     </div>
                 </div>
@@ -205,6 +206,21 @@
 
         </div>
 
+        {% if dataset.is_musicxml() and dataset.musicxml_scores %}
+        <div class="card" id="musicxml-preview-card">
+            <div class="card-body">
+                <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+                    <h3 class="mb-0">Sheet music preview</h3>
+                    <span class="text-muted small" id="osmd-current-score">
+                        {{ dataset.musicxml_scores[0].work_title or dataset.musicxml_scores[0].filename }}
+                    </span>
+                </div>
+                <div id="osmd-status" class="small text-muted mb-2">Loading sheet music...</div>
+                <div id="osmd-container" style="width: 100%; overflow-x: auto; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 6px; padding: 12px; min-height: 220px;"></div>
+            </div>
+        </div>
+        {% endif %}
+
         <div class="card">
 
             <div class="card-body">
@@ -252,6 +268,68 @@
 
     <div class="col-xl-4 col-lg-12 col-md-12 col-sm-12">
 
+        {% if dataset.is_musicxml() %}
+        <div class="list-group">
+            <div class="list-group-item">
+                <div class="row">
+                    <div class="col-12 d-flex justify-content-between align-items-center">
+                        <h4 style="margin-bottom: 0px">MusicXML scores</h4>
+                        <h4 style="margin-bottom: 0px;"><span class="badge bg-dark">{{ dataset.musicxml_scores|length }}</span></h4>
+                    </div>
+                </div>
+            </div>
+
+            {% for score in dataset.musicxml_scores %}
+            <div class="list-group-item">
+                <div class="row">
+                    <div class="col-12">
+                        <div class="d-flex justify-content-between align-items-start gap-2">
+                            <div>
+                                <i data-feather="music"></i>
+                                <strong>{{ score.work_title or score.filename }}</strong>
+                                <div class="small text-muted">{{ score.filename }} ({{ score.get_formatted_size() }})</div>
+                            </div>
+                            <div id="check_score_{{ score.id }}"></div>
+                        </div>
+                        <div class="mt-2 small">
+                            {% if score.composer %}
+                            <div><strong>Composer:</strong> {{ score.composer }}</div>
+                            {% endif %}
+                            <div class="mt-1 d-flex flex-wrap gap-1">
+                                {% if score.key_signature %}
+                                <span class="badge bg-light text-dark border">Key: {{ score.key_signature }}</span>
+                                {% endif %}
+                                {% if score.time_signature %}
+                                <span class="badge bg-light text-dark border">Time: {{ score.time_signature }}</span>
+                                {% endif %}
+                                {% if score.part_count is not none %}
+                                <span class="badge bg-light text-dark border">Parts: {{ score.part_count }}</span>
+                                {% endif %}
+                                {% if score.measure_count is not none %}
+                                <span class="badge bg-light text-dark border">Measures: {{ score.measure_count }}</span>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-12 mt-2 d-flex justify-content-end flex-wrap gap-1">
+                        <button type="button" onclick="renderMusicXMLScore('{{ score.id }}', '{{ (score.work_title or score.filename)|e }}')" class="btn btn-outline-success btn-sm" style="border-radius: 5px;">
+                            <i data-feather="music"></i> Preview
+                        </button>
+                        <button type="button" onclick="viewMusicXML('{{ score.id }}')" class="btn btn-outline-secondary btn-sm" style="border-radius: 5px;">
+                            <i data-feather="eye"></i> View XML
+                        </button>
+                        <button type="button" onclick="checkMusicXML('{{ score.id }}')" class="btn btn-outline-primary btn-sm" style="border-radius: 5px;">
+                            <i data-feather="check"></i> Check XSD
+                        </button>
+                        <a href="{{ url_for('musicxml.download_score', score_id=score.id) }}" class="btn btn-primary btn-sm" style="border-radius: 5px;">
+                            <i data-feather="download"></i> Download
+                        </a>
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
         <div class="list-group">
 
             <div class="list-group-item">
@@ -317,7 +395,7 @@
                                 </div>
                             {% endif %}
                             <div class="col-12 mt-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
-                                {% if current_user.is_authenticated and dataset.ds_meta_data.dataset_doi %}
+                                {% if current_user.is_authenticated and dataset.ds_meta_data.dataset_doi and not dataset.is_musicxml() %}
                                 <div class="form-check m-0">
                                     <input
                                         type="checkbox"
@@ -385,6 +463,7 @@
                 {% endfor %}
             {% endfor %}
         </div>
+        {% endif %}
         
         
     
@@ -426,9 +505,83 @@
 
 
 
+{% if dataset.is_musicxml() and dataset.musicxml_scores %}
+<script src="https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@1.8.9/build/opensheetmusicdisplay.min.js"></script>
+{% endif %}
+
 <script>
+    let osmdInstance = null;
+
+    function renderMusicXMLScore(scoreId, label) {
+        const container = document.getElementById('osmd-container');
+        const statusEl = document.getElementById('osmd-status');
+        const titleEl = document.getElementById('osmd-current-score');
+        if (!container) return;
+        if (titleEl && label) titleEl.textContent = label;
+        if (statusEl) statusEl.textContent = 'Rendering sheet music...';
+        if (typeof opensheetmusicdisplay === 'undefined') {
+            if (statusEl) statusEl.textContent = 'OpenSheetMusicDisplay library could not be loaded.';
+            return;
+        }
+        container.innerHTML = '';
+        osmdInstance = new opensheetmusicdisplay.OpenSheetMusicDisplay(container, {
+            autoResize: true,
+            backend: 'svg',
+            drawTitle: true,
+            drawComposer: true,
+        });
+        osmdInstance
+            .load(`/musicxml/score/${scoreId}/raw`)
+            .then(() => {
+                osmdInstance.render();
+                if (statusEl) statusEl.textContent = '';
+            })
+            .catch(error => {
+                console.error('Error rendering MusicXML score:', error);
+                if (statusEl) statusEl.textContent = 'Could not render sheet music preview.';
+            });
+    }
+
+    function viewMusicXML(scoreId) {
+        fetch(`/musicxml/score/${scoreId}/view`)
+            .then(response => response.json())
+            .then(data => {
+                document.getElementById('fileViewerModalLabel').textContent = 'MusicXML score source';
+                document.getElementById('fileContent').textContent = data.content || data.error || '';
+                document.getElementById('downloadButton').href = `/musicxml/score/${scoreId}/download`;
+                var modal = new bootstrap.Modal(document.getElementById('fileViewerModal'));
+                modal.show();
+            })
+            .catch(error => console.error('Error loading MusicXML:', error));
+    }
+
+    function checkMusicXML(scoreId) {
+        const outputDiv = document.getElementById('check_score_' + scoreId);
+        if (!outputDiv) return;
+        outputDiv.innerHTML = '';
+        fetch(`/musicxml/score/${scoreId}/check`)
+            .then(response => response.json().then(data => ({ status: response.status, data })))
+            .then(({ status, data }) => {
+                if (status === 200) {
+                    outputDiv.innerHTML = '<span class="badge bg-success">Valid MusicXML 4.0</span>';
+                } else {
+                    const msg = (data.errors && data.errors[0]) || data.error || 'Invalid MusicXML';
+                    const badge = document.createElement('span');
+                    badge.className = 'badge bg-danger';
+                    badge.textContent = msg;
+                    outputDiv.appendChild(badge);
+                }
+            })
+            .catch(error => {
+                outputDiv.innerHTML = `<span class="badge bg-danger">${error.message}</span>`;
+            });
+    }
+
     document.addEventListener('DOMContentLoaded', function () {
         feather.replace();
+        {% if dataset.is_musicxml() and dataset.musicxml_scores %}
+        renderMusicXMLScore('{{ dataset.musicxml_scores[0].id }}', '{{ (dataset.musicxml_scores[0].work_title or dataset.musicxml_scores[0].filename)|e }}');
+        {% endif %}
     });
 
     var currentFileId;

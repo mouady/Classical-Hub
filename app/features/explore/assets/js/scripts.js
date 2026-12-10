@@ -32,10 +32,12 @@ function send_query() {
         ['input', 'change'].forEach(eventType => filter.addEventListener(eventType, () => {
             const csrfToken = document.getElementById('csrf_token').value;
 
+            const datasetTypeEl = document.querySelector('#dataset_type');
             const searchCriteria = {
                 csrf_token: csrfToken,
                 query: document.querySelector('#query').value,
                 publication_type: document.querySelector('#publication_type').value,
+                dataset_type: datasetTypeEl ? datasetTypeEl.value : 'any',
                 sorting: document.querySelector('[name="sorting"]:checked').value,
             };
 
@@ -82,6 +84,7 @@ function send_query() {
                                     <div class="d-flex align-items-center justify-content-between">
                                         <h3><a href="${dataset.url}">${dataset.title}</a></h3>
                                         <div>
+                                            <span class="badge bg-info text-dark me-1">${dataset.dataset_type_label || 'UVL'}</span>
                                             <span class="badge bg-primary" style="cursor: pointer;" onclick="set_publication_type_as_query('${dataset.publication_type}')">${dataset.publication_type}</span>
                                         </div>
                                     </div>
@@ -202,7 +205,11 @@ function clearFilters() {
     // Reset the publication type to its default value
     let publicationTypeSelect = document.querySelector('#publication_type');
     publicationTypeSelect.value = "any"; // replace "any" with whatever your default value is
-    // publicationTypeSelect.dispatchEvent(new Event('input', {bubbles: true}));
+
+    let datasetTypeSelect = document.querySelector('#dataset_type');
+    if (datasetTypeSelect) {
+        datasetTypeSelect.value = "any";
+    }
 
     // Reset the sorting option
     let sortingOptions = document.querySelectorAll('[name="sorting"]');

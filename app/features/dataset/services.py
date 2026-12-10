@@ -237,6 +237,9 @@ class DataSetService(BaseService):
             uvl_filename = feature_model.fm_meta_data.uvl_filename
             shutil.move(os.path.join(source_dir, uvl_filename), dest_dir)
 
+        for score in getattr(dataset, "musicxml_scores", None) or []:
+            shutil.move(os.path.join(source_dir, score.filename), dest_dir)
+
     def get_synchronized(self, current_user_id: int) -> DataSet:
         return self.repository.get_synchronized(current_user_id)
 
@@ -277,27 +280,64 @@ class DataSetService(BaseService):
                 author = self.author_repository.create(commit=False, ds_meta_data_id=dsmetadata.id, **author_data)
                 dsmetadata.authors.append(author)
 
-            dataset = self.create(commit=False, user_id=current_user.id, ds_meta_data_id=dsmetadata.id)
+            dataset_type_name = (
+                getattr(getattr(form, "dataset_type", None), "data", None) or DEFAULT_DATASET_TYPE
+            ).strip().lower()
+            dataset = self.create(
+                commit=False,
+                user_id=current_user.id,
+                ds_meta_data_id=dsmetadata.id,
+                dataset_type=dataset_type_name,
+            )
 
-            for feature_model in form.feature_models:
-                uvl_filename = feature_model.uvl_filename.data
-                fmmetadata = self.fmmetadata_repository.create(commit=False, **feature_model.get_fmmetadata())
-                for author_data in feature_model.get_authors():
-                    author = self.author_repository.create(commit=False, fm_meta_data_id=fmmetadata.id, **author_data)
-                    fmmetadata.authors.append(author)
+            if dataset_type_name == "musicxml":
+                from app.features.musicxml.repositories import MusicXMLScoreRepository
+                from app.features.musicxml.services import extract_musicxml_metadata
 
-                fm = self.feature_model_repository.create(
-                    commit=False, data_set_id=dataset.id, fm_meta_data_id=fmmetadata.id
-                )
+                score_repo = MusicXMLScoreRepository()
+                for score_entry in form.musicxml_files:
+                    filename = score_entry.filename.data
+                    file_path = os.path.join(current_user.temp_folder(), filename)
+                    checksum, size = calculate_checksum_and_size(file_path)
+                    extracted = extract_musicxml_metadata(file_path)
+                    override_title = _normalize_optional_text(getattr(score_entry.work_title, "data", None))
+                    override_composer = _normalize_optional_text(getattr(score_entry.composer, "data", None))
+                    score = score_repo.create(
+                        commit=False,
+                        data_set_id=dataset.id,
+                        filename=filename,
+                        checksum=checksum,
+                        size=size,
+                        work_title=override_title or extracted.get("work_title"),
+                        composer=override_composer or extracted.get("composer"),
+                        key_signature=extracted.get("key_signature"),
+                        time_signature=extracted.get("time_signature"),
+                        part_count=extracted.get("part_count"),
+                        measure_count=extracted.get("measure_count"),
+                    )
+                    dataset.musicxml_scores.append(score)
+            else:
+                for feature_model in form.feature_models:
+                    uvl_filename = feature_model.uvl_filename.data
+                    fmmetadata = self.fmmetadata_repository.create(commit=False, **feature_model.get_fmmetadata())
+                    for author_data in feature_model.get_authors():
+                        author = self.author_repository.create(
+                            commit=False, fm_meta_data_id=fmmetadata.id, **author_data
+                        )
+                        fmmetadata.authors.append(author)
 
-                # associated files in feature model
-                file_path = os.path.join(current_user.temp_folder(), uvl_filename)
-                checksum, size = calculate_checksum_and_size(file_path)
+                    fm = self.feature_model_repository.create(
+                        commit=False, data_set_id=dataset.id, fm_meta_data_id=fmmetadata.id
+                    )
 
-                file = self.hubfilerepository.create(
-                    commit=False, name=uvl_filename, checksum=checksum, size=size, feature_model_id=fm.id
-                )
-                fm.files.append(file)
+                    # associated files in feature model
+                    file_path = os.path.join(current_user.temp_folder(), uvl_filename)
+                    checksum, size = calculate_checksum_and_size(file_path)
+
+                    file = self.hubfilerepository.create(
+                        commit=False, name=uvl_filename, checksum=checksum, size=size, feature_model_id=fm.id
+                    )
+                    fm.files.append(file)
             self.repository.session.commit()
         except Exception as exc:
             logger.info(f"Exception creating dataset from form...: {exc}")
@@ -352,12 +392,17 @@ class DataSetService(BaseService):
                 "errors": errors,
             }
 
-        return {
+        result = {
             "status": "ok",
             "code": 200,
             "message": f"{dataset_type.label} uploaded and validated successfully",
             "filename": filename,
         }
+        if dataset_type.name == "musicxml":
+            from app.features.musicxml.services import extract_musicxml_metadata
+
+            result["metadata"] = extract_musicxml_metadata(target)
+        return result
 
     def delete_temp_file(self, filename: str, current_user) -> dict:
         """Remove a previously-uploaded file from the user's temp folder."""
@@ -403,6 +448,8 @@ class DataSetService(BaseService):
         try:
             for feature_model in dataset.feature_models:
                 zenodo.upload_file(dataset, deposition_id, feature_model, user=current_user)
+            for score in getattr(dataset, "musicxml_scores", None) or []:
+                zenodo.upload_filename(dataset, deposition_id, score.filename, user=current_user)
             zenodo.publish_deposition(deposition_id)
             deposition_doi = zenodo.get_doi(deposition_id)
             if not (isinstance(deposition_doi, str) and deposition_doi.strip()):
