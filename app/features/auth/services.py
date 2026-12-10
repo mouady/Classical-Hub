@@ -1,10 +1,13 @@
 import os
 import re
 import secrets
+import time
 from datetime import datetime, timezone
+from enum import Enum
 
 import pyotp
 import segno
+from flask import session
 from flask_login import current_user, login_user
 from splent_framework.configuration.configuration import uploads_folder_name
 from splent_framework.services.BaseService import BaseService
@@ -15,17 +18,36 @@ from app.features.profile.models import UserProfile
 from app.features.profile.repositories import UserProfileRepository
 
 
+class LoginResult(Enum):
+    SUCCESS = "success"
+    TWO_FACTOR_REQUIRED = "two_factor_required"
+    INVALID_CREDENTIALS = "invalid_credentials"
+
+
+class TwoFactorLoginResult(Enum):
+    SUCCESS = "success"
+    INVALID_CODE = "invalid_code"
+    EXPIRED = "expired"
+    TOO_MANY_ATTEMPTS = "too_many_attempts"
+
+
 class AuthenticationService(BaseService):
     def __init__(self):
         super().__init__(UserRepository())
         self.user_profile_repository = UserProfileRepository()
 
-    def login(self, email, password, remember=True):
+    def login(self, email, password, remember=True, session_store=None) -> LoginResult:
+        store = session if session_store is None else session_store
+        two_factor_service = TwoFactorService()
+        two_factor_service.clear_pending_login(store)
         user = self.repository.get_by_email(email)
-        if user is not None and user.check_password(password):
-            login_user(user, remember=remember)
-            return True
-        return False
+        if user is None or not user.check_password(password):
+            return LoginResult.INVALID_CREDENTIALS
+        if user.two_factor_enabled:
+            two_factor_service.start_pending_login(user, remember, store)
+            return LoginResult.TWO_FACTOR_REQUIRED
+        login_user(user, remember=remember)
+        return LoginResult.SUCCESS
 
     def is_email_available(self, email: str) -> bool:
         return self.repository.get_by_email(email) is None
@@ -86,6 +108,9 @@ class TwoFactorService(BaseService):
     RECOVERY_CODES_COUNT = 10
     # Accept the code of the previous and next 30-second interval to absorb clock drift.
     VALID_WINDOW = 1
+    PENDING_LOGIN_SESSION_KEY = "two_factor_pending"
+    PENDING_LOGIN_TTL = 300
+    MAX_ATTEMPTS = 5
 
     def __init__(self):
         super().__init__(UserRepository())
@@ -181,3 +206,46 @@ class TwoFactorService(BaseService):
         if self.is_totp_code(code):
             return self.verify_code(user.totp_secret, code)
         return self.use_recovery_code(user, code)
+
+    def start_pending_login(self, user: User, remember: bool, session_store) -> None:
+        session_store[self.PENDING_LOGIN_SESSION_KEY] = {
+            "user_id": user.id,
+            "remember": bool(remember),
+            "started_at": int(time.time()),
+            "attempts": 0,
+        }
+
+    def clear_pending_login(self, session_store) -> None:
+        session_store.pop(self.PENDING_LOGIN_SESSION_KEY, None)
+
+    def get_pending_login(self, session_store) -> dict | None:
+        pending = session_store.get(self.PENDING_LOGIN_SESSION_KEY)
+        if not isinstance(pending, dict):
+            return None
+        if time.time() - pending.get("started_at", 0) > self.PENDING_LOGIN_TTL:
+            self.clear_pending_login(session_store)
+            return None
+        return pending
+
+    def remaining_attempts(self, session_store) -> int:
+        pending = self.get_pending_login(session_store)
+        return 0 if pending is None else self.MAX_ATTEMPTS - pending["attempts"]
+
+    def complete_pending_login(self, code: str | None, session_store) -> TwoFactorLoginResult:
+        pending = self.get_pending_login(session_store)
+        if pending is None:
+            return TwoFactorLoginResult.EXPIRED
+        user = self.repository.get_by_id(pending["user_id"])
+        if user is None or not user.two_factor_enabled:
+            self.clear_pending_login(session_store)
+            return TwoFactorLoginResult.EXPIRED
+        if self.verify_second_factor(user, code):
+            self.clear_pending_login(session_store)
+            login_user(user, remember=pending["remember"])
+            return TwoFactorLoginResult.SUCCESS
+        attempts = pending["attempts"] + 1
+        if attempts >= self.MAX_ATTEMPTS:
+            self.clear_pending_login(session_store)
+            return TwoFactorLoginResult.TOO_MANY_ATTEMPTS
+        session_store[self.PENDING_LOGIN_SESSION_KEY] = {**pending, "attempts": attempts}
+        return TwoFactorLoginResult.INVALID_CODE

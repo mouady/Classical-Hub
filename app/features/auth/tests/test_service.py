@@ -1,10 +1,13 @@
 """Service-level tests for auth — exercise services + repos with a real DB."""
 
+import time
+
 import pyotp
 import pytest
+from flask_login import current_user
 
 from app.features.auth.repositories import RecoveryCodeRepository, UserRepository
-from app.features.auth.services import AuthenticationService, TwoFactorService
+from app.features.auth.services import AuthenticationService, LoginResult, TwoFactorLoginResult, TwoFactorService
 
 pytestmark = pytest.mark.service
 
@@ -118,3 +121,118 @@ def test_verify_second_factor_rejects_users_without_two_factor(test_app):
         user = _new_user(AuthenticationService(), "plain2fa@example.com")
 
         assert TwoFactorService().verify_second_factor(user, "123456") is False
+
+
+def _wrong_totp(secret):
+    return "000000" if pyotp.TOTP(secret).now() != "000000" else "111111"
+
+
+def _start_two_factor_login(user_with_2fa, store, remember=False):
+    return AuthenticationService().login(
+        user_with_2fa.email, user_with_2fa.password, remember=remember, session_store=store
+    )
+
+
+def test_login_with_two_factor_waits_for_the_second_step(test_app, user_with_2fa):
+    with test_app.test_request_context():
+        store = {}
+
+        result = _start_two_factor_login(user_with_2fa, store, remember=True)
+
+        assert result is LoginResult.TWO_FACTOR_REQUIRED
+        assert not current_user.is_authenticated
+        pending = store[TwoFactorService.PENDING_LOGIN_SESSION_KEY]
+        assert pending["user_id"] == user_with_2fa.id
+        assert pending["remember"] is True
+        assert pending["attempts"] == 0
+
+
+def test_login_without_two_factor_still_logs_in(test_app):
+    with test_app.test_request_context():
+        _new_user(AuthenticationService(), "plainlogin@example.com")
+        store = {}
+
+        result = AuthenticationService().login("plainlogin@example.com", "pass1234", session_store=store)
+
+        assert result is LoginResult.SUCCESS
+        assert current_user.is_authenticated
+        assert store == {}
+
+
+def test_failed_password_clears_a_previous_pending_login(test_app, user_with_2fa):
+    with test_app.test_request_context():
+        store = {}
+        _start_two_factor_login(user_with_2fa, store)
+
+        result = AuthenticationService().login(user_with_2fa.email, "wrong", session_store=store)
+
+        assert result is LoginResult.INVALID_CREDENTIALS
+        assert store == {}
+
+
+def test_complete_pending_login_with_a_valid_code(test_app, user_with_2fa):
+    with test_app.test_request_context():
+        store = {}
+        _start_two_factor_login(user_with_2fa, store)
+
+        result = TwoFactorService().complete_pending_login(pyotp.TOTP(user_with_2fa.secret).now(), store)
+
+        assert result is TwoFactorLoginResult.SUCCESS
+        assert current_user.is_authenticated
+        assert current_user.id == user_with_2fa.id
+        assert store == {}
+
+
+def test_complete_pending_login_with_an_invalid_code_counts_the_attempt(test_app, user_with_2fa):
+    with test_app.test_request_context():
+        store = {}
+        _start_two_factor_login(user_with_2fa, store)
+        service = TwoFactorService()
+
+        result = service.complete_pending_login(_wrong_totp(user_with_2fa.secret), store)
+
+        assert result is TwoFactorLoginResult.INVALID_CODE
+        assert not current_user.is_authenticated
+        assert service.remaining_attempts(store) == TwoFactorService.MAX_ATTEMPTS - 1
+
+
+def test_fifth_invalid_code_ends_the_pending_login(test_app, user_with_2fa):
+    with test_app.test_request_context():
+        store = {}
+        _start_two_factor_login(user_with_2fa, store)
+        service = TwoFactorService()
+        wrong = _wrong_totp(user_with_2fa.secret)
+
+        results = [service.complete_pending_login(wrong, store) for _ in range(TwoFactorService.MAX_ATTEMPTS)]
+
+        assert results[:-1] == [TwoFactorLoginResult.INVALID_CODE] * (TwoFactorService.MAX_ATTEMPTS - 1)
+        assert results[-1] is TwoFactorLoginResult.TOO_MANY_ATTEMPTS
+        assert store == {}
+        assert service.complete_pending_login(pyotp.TOTP(user_with_2fa.secret).now(), store) is (
+            TwoFactorLoginResult.EXPIRED
+        )
+
+
+def test_expired_pending_login_is_rejected(test_app, user_with_2fa):
+    with test_app.test_request_context():
+        store = {}
+        _start_two_factor_login(user_with_2fa, store)
+        key = TwoFactorService.PENDING_LOGIN_SESSION_KEY
+        store[key] = {**store[key], "started_at": int(time.time()) - TwoFactorService.PENDING_LOGIN_TTL - 1}
+
+        result = TwoFactorService().complete_pending_login(pyotp.TOTP(user_with_2fa.secret).now(), store)
+
+        assert result is TwoFactorLoginResult.EXPIRED
+        assert not current_user.is_authenticated
+        assert store == {}
+
+
+def test_complete_pending_login_with_a_recovery_code_spends_it(test_app, user_with_2fa):
+    with test_app.test_request_context():
+        store = {}
+        _start_two_factor_login(user_with_2fa, store)
+
+        result = TwoFactorService().complete_pending_login(user_with_2fa.recovery_codes[0], store)
+
+        assert result is TwoFactorLoginResult.SUCCESS
+        assert len(RecoveryCodeRepository().get_unused_by_user(user_with_2fa.id)) == 9
