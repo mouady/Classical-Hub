@@ -92,6 +92,33 @@ def upload():
     return jsonify(payload), result["code"]
 
 
+_IMPORT_PAYLOAD_KEYS = ("message", "imported", "rejected", "ignored", "metadata")
+
+
+@dataset_bp.route("/dataset/file/import/zip", methods=["POST"])
+@login_required
+def import_zip():
+    result = dataset_service.import_models_from_zip(
+        request.files.get("file"),
+        current_user,
+        request.form.get("dataset_type", DEFAULT_DATASET_TYPE),
+    )
+    return jsonify({key: result[key] for key in _IMPORT_PAYLOAD_KEYS if key in result}), result["code"]
+
+
+@dataset_bp.route("/dataset/file/import/github", methods=["POST"])
+@login_required
+def import_github():
+    result = dataset_service.import_models_from_github(
+        request.form.get("url", ""),
+        request.form.get("branch", ""),
+        request.form.get("folder", ""),
+        current_user,
+        request.form.get("dataset_type", DEFAULT_DATASET_TYPE),
+    )
+    return jsonify({key: result[key] for key in _IMPORT_PAYLOAD_KEYS if key in result}), result["code"]
+
+
 @dataset_bp.route("/dataset/file/delete", methods=["POST"])
 @login_required
 def delete():

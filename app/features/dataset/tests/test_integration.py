@@ -7,6 +7,7 @@ file endpoints) as well as the ``/api/v1/datasets`` REST resource.
 import hashlib
 import io
 import os
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -16,6 +17,7 @@ from flask import template_rendered
 
 from app import db
 from app.features.auth.repositories import UserRepository
+from app.features.dataset import importers
 from app.features.dataset.models import PublicationType
 from app.features.dataset.repositories import DataSetRepository, DOIMappingRepository, DSMetaDataRepository
 from app.features.dataset.services import SELECTED_MODELS_SESSION_KEY, DataSetService
@@ -432,6 +434,201 @@ def test_model_selection_context_processor_exposes_globals_across_routes(test_cl
         assert test_client.get("/").status_code == 200
         assert recorded[-1][1]["selected_model_ids"] == []
         assert recorded[-1][1]["selected_models_count"] == 0
+
+
+def _zip_bytes(entries):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in entries.items():
+            archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+def _temp_folder_of(test_client, user_id):
+    with test_client.application.app_context():
+        return UserRepository().get_by_id(user_id).temp_folder()
+
+
+def test_zip_import_adds_valid_models_and_explains_every_rejection(test_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    user_id = _signup(test_client)
+    archive = _zip_bytes(
+        {
+            "models/good.uvl": b"features\n\tRoot\n",
+            "models/broken.uvl": b"this is { not uvl\n",
+            "../escape.uvl": b"features\n\tRoot\n",
+            "notes.txt": b"notes",
+        }
+    )
+
+    response = test_client.post(
+        "/dataset/file/import/zip",
+        data={"file": (io.BytesIO(archive), "models.zip"), "dataset_type": "uvl"},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["imported"] == ["good.uvl"]
+    rejected = {item["file"]: item["reason"] for item in body["rejected"]}
+    assert set(rejected) == {"models/broken.uvl", "../escape.uvl"}
+    assert rejected["../escape.uvl"] == "Unsafe path inside the archive"
+    assert body["ignored"] == ["notes.txt"]
+    assert body["message"] == "1 UVL model(s) imported, 2 rejected, 1 other file(s) ignored"
+    assert os.listdir(_temp_folder_of(test_client, user_id)) == ["good.uvl"]
+    assert not (tmp_path / "escape.uvl").exists()
+
+    deleted = test_client.post("/dataset/file/delete", json={"file": "good.uvl"})
+    assert deleted.status_code == 200
+
+
+def test_zip_import_without_any_valid_model_is_a_client_error(test_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    _signup(test_client)
+
+    response = test_client.post(
+        "/dataset/file/import/zip",
+        data={"file": (io.BytesIO(_zip_bytes({"broken.uvl": b"nope {"})), "models.zip")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 400
+    body = response.get_json()
+    assert body["imported"] == []
+    assert body["rejected"][0]["file"] == "broken.uvl"
+
+
+@pytest.mark.parametrize(
+    "upload, message",
+    [
+        ((b"features\n\tRoot\n", "model.uvl"), "Select a .zip file to import"),
+        ((b"not really a zip", "fake.zip"), "The file is not a valid ZIP archive"),
+    ],
+)
+def test_zip_import_rejects_files_that_are_not_zip_archives(test_client, monkeypatch, tmp_path, upload, message):
+    monkeypatch.chdir(tmp_path)
+    _signup(test_client)
+    content, filename = upload
+
+    response = test_client.post(
+        "/dataset/file/import/zip",
+        data={"file": (io.BytesIO(content), filename)},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 400
+    assert response.get_json()["message"] == message
+
+
+class _FakeGitHubResponse:
+    def __init__(self, status_code, content=b""):
+        self.status_code = status_code
+        self._content = content
+
+    def iter_content(self, chunk_size):
+        yield self._content
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_github_import_uses_the_mocked_repository_zipball(test_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    user_id = _signup(test_client)
+    zipball = _zip_bytes(
+        {
+            "owner-repo-123/models/a.uvl": b"features\n\tRoot\n",
+            "owner-repo-123/models/README.md": b"readme",
+            "owner-repo-123/other/b.uvl": b"features\n\tRoot\n",
+        }
+    )
+    requested = []
+
+    def fake_get(url, **kwargs):
+        requested.append(url)
+        return _FakeGitHubResponse(200, zipball)
+
+    monkeypatch.setattr(importers.requests, "get", fake_get)
+
+    response = test_client.post(
+        "/dataset/file/import/github",
+        data={"url": "https://github.com/owner/repo", "branch": "main", "folder": "models"},
+    )
+
+    assert response.status_code == 200
+    assert requested == ["https://api.github.com/repos/owner/repo/zipball/main"]
+    body = response.get_json()
+    assert body["imported"] == ["a.uvl"]
+    assert body["ignored"] == ["README.md"]
+    assert os.listdir(_temp_folder_of(test_client, user_id)) == ["a.uvl"]
+
+
+def test_github_import_reports_unreachable_or_invalid_repositories(test_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    _signup(test_client)
+    monkeypatch.setattr(importers.requests, "get", lambda url, **kwargs: _FakeGitHubResponse(404))
+
+    missing = test_client.post("/dataset/file/import/github", data={"url": "https://github.com/owner/private"})
+    foreign = test_client.post("/dataset/file/import/github", data={"url": "https://example.com/owner/repo"})
+
+    assert missing.status_code == 400
+    assert "not found" in missing.get_json()["message"]
+    assert foreign.status_code == 400
+    assert "github.com" in foreign.get_json()["message"]
+
+
+@pytest.mark.parametrize("endpoint", ["/dataset/file/import/zip", "/dataset/file/import/github"])
+def test_model_import_endpoints_redirect_anonymous_visitors_to_login(test_client, endpoint):
+    response = test_client.post(endpoint, follow_redirects=False)
+
+    assert response.status_code == 302
+    assert "/login" in response.headers["Location"]
+
+
+def test_upload_page_offers_zip_and_github_import(test_client):
+    _signup(test_client)
+
+    page = test_client.get("/dataset/upload").get_data(as_text=True)
+
+    assert 'id="import_zip_file"' in page
+    assert 'id="import_github_url"' in page
+    assert "/dataset/file/import/github" in page
+
+
+def test_zip_import_validates_musicxml_and_returns_metadata(test_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    user_id = _signup(test_client)
+    valid_score = (
+        Path(__file__).resolve().parent.parent.parent
+        / "musicxml"
+        / "musicxml_examples"
+        / "bach_prelude_bwv846.musicxml"
+    ).read_bytes()
+    archive = _zip_bytes(
+        {
+            "scores/bach.musicxml": valid_score,
+            "scores/broken.musicxml": b"<not-valid-musicxml/>",
+            "scores/model.uvl": b"features\n\tRoot\n",
+        }
+    )
+
+    response = test_client.post(
+        "/dataset/file/import/zip",
+        data={"file": (io.BytesIO(archive), "scores.zip"), "dataset_type": "musicxml"},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["imported"] == ["bach.musicxml"]
+    assert [item["file"] for item in body["rejected"]] == ["scores/broken.musicxml"]
+    assert body["ignored"] == ["scores/model.uvl"]
+    assert "bach.musicxml" in body["metadata"]
+    assert body["metadata"]["bach.musicxml"]["work_title"]
+    assert os.listdir(_temp_folder_of(test_client, user_id)) == ["bach.musicxml"]
 
 
 class _FlaskResponseAdapter:
