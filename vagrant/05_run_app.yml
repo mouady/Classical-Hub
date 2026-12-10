@@ -2,43 +2,62 @@
 - hosts: all
   become: true
 
-  vars:
-    common_environment:
-      FLASK_APP_NAME: "{{ flask_app_name }}"
-      FLASK_ENV: "{{ flask_env }}"
-      DOMAIN: "{{ domain }}"
-      MARIADB_HOSTNAME: "{{ mariadb_hostname }}"
-      MARIADB_PORT: "{{ mariadb_port }}"
-      MARIADB_DATABASE: "{{ mariadb_database }}"
-      MARIADB_TEST_DATABASE: "{{ mariadb_test_database }}"
-      MARIADB_USER: "{{ mariadb_user }}"
-      MARIADB_PASSWORD: "{{ mariadb_password }}"
-      MARIADB_ROOT_PASSWORD: "{{ mariadb_root_password }}"
-      WORKING_DIR: "{{ working_dir }}"
-
   tasks:
-
-    - name: Set database with Rosemary
-      shell: |
-        set -e
-        export PYTHONPATH={{ working_dir }}
-        source {{ working_dir }}vagrant_venv/bin/activate
-        cd {{ working_dir }}
-        flask db upgrade
-        rosemary db:seed -y --reset
+    - name: Apply database migrations
+      become_user: vagrant
+      ansible.builtin.command: /opt/classical-hub/venv/bin/flask --app app db upgrade
       args:
-        executable: /bin/bash
-      environment: "{{ common_environment }}"
+        chdir: /vagrant
 
-    - name: Run Flask application
-      shell: |
-        set -e
-        export PYTHONPATH={{ working_dir }}
-        source {{ working_dir }}vagrant_venv/bin/activate
-        cd {{ working_dir }}
-        nohup flask run --host=0.0.0.0 --port=5000 --reload --debug > app.log 2>&1 &
+    - name: Check whether the development database contains users
+      community.mysql.mysql_query:
+        login_unix_socket: /run/mysqld/mysqld.sock
+        login_db: "{{ mariadb_database }}"
+        query: SELECT COUNT(*) AS user_count FROM user
+      register: users_in_database
+
+    - name: Load example data into a fresh development database
+      become_user: vagrant
+      ansible.builtin.command: /opt/classical-hub/venv/bin/rosemary db:seed -y
       args:
-        executable: /bin/bash
-      environment: "{{ common_environment }}"
-      async: 1
-      poll: 0
+        chdir: /vagrant
+      environment:
+        PYTHONPATH: /vagrant
+      when: users_in_database.query_result[0][0].user_count | int == 0
+
+    - name: Configure the Classical-Hub service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/classical-hub-dev.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Classical-Hub development server
+          After=mariadb.service
+          Requires=mariadb.service
+
+          [Service]
+          User=vagrant
+          WorkingDirectory=/vagrant
+          EnvironmentFile=/vagrant/.env
+          ExecStart=/opt/classical-hub/venv/bin/flask --app app run --debug --host=0.0.0.0 --port=5000
+          Restart=on-failure
+          RestartSec=3
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Start the Classical-Hub service
+      ansible.builtin.systemd_service:
+        name: classical-hub-dev.service
+        daemon_reload: true
+        state: restarted
+        enabled: true
+
+    - name: Check that the catalog responds
+      ansible.builtin.uri:
+        url: http://127.0.0.1:5000/api/v1/datasets/
+        status_code: 200
+      register: catalog
+      until: catalog.status == 200
+      retries: 12
+      delay: 2

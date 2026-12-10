@@ -12,3 +12,4 @@
 *.jsx text eol=lf
 *.tsx text eol=lf
 .githooks/* text eol=lf
+Vagrantfile text eol=lf

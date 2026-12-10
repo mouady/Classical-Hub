@@ -25,6 +25,8 @@ El repositorio tiene un *ruleset* que reserva a @mouady la posibilidad de actual
 
 La [guía de hooks, CI y CD](Flujo-CI-CD.md) recoge cómo activar las comprobaciones locales, consultar los informes de CI y verificar las condiciones de los workflows de publicación y despliegue.
 
+La [guía de despliegue](Despliegue.md) recoge los pasos de arranque y verificación en Local, Docker, Vagrant y Render, así como la publicación de imágenes de una release.
+
 ### Enmiendas al acta fundacional
 
 | Enmienda | Texto del acta | Acuerdo vigente |
