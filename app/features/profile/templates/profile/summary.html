@@ -7,6 +7,8 @@
 
 <h1 class="h3 mb-3">User profile</h1>
 
+{% include "profile/_flash_messages.html" %}
+
 <div class="row">
 
     <div class="col-12 col-md-8 col-lg-6"> 
@@ -22,6 +24,14 @@
                 <p class="card-text h5"><i class="fa fa-id-card"></i> <strong>Orcid:</strong> {{user_profile.orcid}}</p>
                 <p class="card-text h5"><i class="fa fa-envelope"></i> <strong>Email:</strong> {{user.email}}</p>
                 <p class="card-text h5"><i class="fa fa-database"></i> <strong>Uploaded datasets:</strong> {{ total_datasets }} datasets</p>
+                <p class="card-text h5"><i class="fa fa-shield"></i> <strong>Two-factor authentication:</strong>
+                    <span id="two-factor-status">{{ "Enabled" if user.two_factor_enabled else "Disabled" }}</span>
+                </p>
+                {% if not user.two_factor_enabled %}
+                <a id="enable-two-factor" class="btn btn-primary btn-sm" href="{{ url_for('profile.two_factor_setup') }}">
+                    Enable two-factor authentication
+                </a>
+                {% endif %}
             </div>
             
         </div>
