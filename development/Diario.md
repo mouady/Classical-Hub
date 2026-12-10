@@ -23,6 +23,8 @@ El equipo mantiene dos entornos desplegados en Render y utiliza Enzonic como ser
 
 El repositorio tiene un *ruleset* que reserva a @mouady la posibilidad de actualizar `main`.
 
+La [guía de hooks, CI y CD](Flujo-CI-CD.md) recoge cómo activar las comprobaciones locales, consultar los informes de CI y verificar las condiciones de los workflows de publicación y despliegue.
+
 ### Enmiendas al acta fundacional
 
 | Enmienda | Texto del acta | Acuerdo vigente |

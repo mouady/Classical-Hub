@@ -1,0 +1,39 @@
+name: Bandit
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  bandit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install Bandit
+        run: python -m pip install bandit==1.9.4
+
+      - name: Analyze application and CLI code
+        run: python -m bandit -r app rosemary/src -x '*/tests/*' --exit-zero -f txt -o bandit.txt
+
+      - name: Show findings in the job summary
+        run: |
+          {
+            printf '### Bandit\n\n```text\n'
+            cat bandit.txt
+            printf '\n```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Bandit report
+        uses: actions/upload-artifact@v7
+        with:
+          name: bandit-report
+          path: bandit.txt
+          if-no-files-found: error
