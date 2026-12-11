@@ -9,6 +9,16 @@
 
 # Actas de reuniones
 
+El equipo se reúne los lunes a las 12:30 en el aula. Son reuniones breves para revisar la evolución general del proyecto y, tras cada seguimiento con el tutor, los puntos de mejora. Durante la ejecución del proyecto se celebraron además dos reuniones de una hora para tratar aspectos concretos de la ejecución.
+
+| Fecha | Horario y lugar | Tipo | Temas tratados |
+| --- | --- | --- | --- |
+| Lunes 09/11/2026 | 12:30, en el aula | Seguimiento | Revisión de los puntos que indicó el tutor en el seguimiento |
+| Lunes 23/11/2026 | 12:30, en el aula | Periódica | Evolución general del proyecto y puntos de mejora tras el seguimiento |
+| Lunes 30/11/2026 | 12:30, en el aula | Periódica | Evolución general del proyecto y puntos de mejora tras el seguimiento |
+| Jueves 03/12/2026 | 17:00–18:00 | Ejecución | Discusión de elementos de la ejecución del proyecto |
+| Jueves 10/12/2026 | 17:00–18:00 | Ejecución | Discusión de elementos de la ejecución del proyecto |
+
 
 # Registro de decisiones importantes
 
