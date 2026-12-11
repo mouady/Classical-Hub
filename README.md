@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="development/classicalhub-readme.svg" alt="ClassicalHub" width="360">
+</p>
+
 # Classical-Hub
 
 [![Pytest](https://github.com/mouady/Classical-Hub/actions/workflows/CI_pytest.yml/badge.svg?branch=main)](https://github.com/mouady/Classical-Hub/actions/workflows/CI_pytest.yml)
