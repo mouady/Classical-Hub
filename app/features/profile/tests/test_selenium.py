@@ -6,8 +6,8 @@ seeded development database rather than the test database. Run with::
 
     rosemary test profile --e2e
 
-The seeded users are user1 (John Doe, datasets 1 and 3) and user2 (Jane
-Doe, datasets 2 and 4), both with password 1234.
+The seeded users are user1 (John Doe) and user2 (Jane Doe), both with
+password 1234 and a mix of UVL and MusicXML datasets.
 
 ``/profile/edit`` writes to that shared database, so the tests here never
 change it: the save path is exercised by resubmitting the values already
@@ -21,6 +21,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
+from tests.seeded_datasets import DATASETS_BY_OWNER, SEEDED_DATASETS
 from tests.selenium_support import close_driver, get_host_for_selenium_testing, initialize_driver
 
 pytestmark = pytest.mark.e2e
@@ -31,16 +32,16 @@ USER_ONE = {
     "name": "John",
     "surname": "Doe",
     "affiliation": "Some University",
-    "datasets": {"Sample dataset 1": "10.1234/dataset1", "Sample dataset 3": "10.1234/dataset3"},
-    "foreign_datasets": ["Sample dataset 2", "Sample dataset 4"],
+    "datasets": {title: SEEDED_DATASETS[title] for title in DATASETS_BY_OWNER["user1@example.com"]},
+    "foreign_datasets": DATASETS_BY_OWNER["user2@example.com"],
 }
 USER_TWO = {
     "email": "user2@example.com",
     "name": "Jane",
     "surname": "Doe",
     "affiliation": "Some University",
-    "datasets": {"Sample dataset 2": "10.1234/dataset2", "Sample dataset 4": "10.1234/dataset4"},
-    "foreign_datasets": ["Sample dataset 1", "Sample dataset 3"],
+    "datasets": {title: SEEDED_DATASETS[title] for title in DATASETS_BY_OWNER["user2@example.com"]},
+    "foreign_datasets": DATASETS_BY_OWNER["user1@example.com"],
 }
 
 

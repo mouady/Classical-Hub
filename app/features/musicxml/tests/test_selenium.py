@@ -7,22 +7,23 @@ classical MusicXML catalog. Run with::
     rosemary test musicxml --e2e
 """
 
+from pathlib import Path
+from uuid import uuid4
+from zipfile import ZipFile
+
 import pytest
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
+from tests.seeded_datasets import MOZART_TITLE, MUSICXML_DATASETS
 from tests.selenium_support import close_driver, get_host_for_selenium_testing, initialize_driver
 
 pytestmark = pytest.mark.e2e
 
-SEEDED_MUSICXML_TITLES = {
-    "J. S. Bach — Selected Keyboard Works (BWV 846 & BWV Anh. 114)",
-    "W. A. Mozart — Classical Chamber & Theme Collection (K. 525 & K. 265)",
-    "L. van Beethoven — Iconic Themes (Op. 125 & WoO 59)",
-}
-MOZART_DOI = "10.5072/classical.mozart.2"
-MOZART_TITLE = "W. A. Mozart — Classical Chamber & Theme Collection (K. 525 & K. 265)"
+SEEDED_MUSICXML_TITLES = set(MUSICXML_DATASETS)
+MOZART_DOI = MUSICXML_DATASETS[MOZART_TITLE]
 MOZART_COMPOSER = "Wolfgang Amadeus Mozart"
 MOZART_FILES = {
     "mozart_eine_kleine_nachtmusik_k525.musicxml",
@@ -82,7 +83,7 @@ def test_musicxml_dataset_page_displays_scores_metadata_and_preview():
         for filename in MOZART_FILES:
             assert filename in body_text
 
-        assert driver.find_element(By.ID, "osmd-container").is_displayed()
+        WebDriverWait(driver, 15).until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#osmd-container svg")))
 
         check_button = driver.find_element(By.XPATH, "//button[contains(normalize-space(), 'Check XSD')]")
         check_button.click()
@@ -94,6 +95,45 @@ def test_musicxml_dataset_page_displays_scores_metadata_and_preview():
         view_button.click()
         WebDriverWait(driver, 15).until(EC.visibility_of_element_located((By.ID, "fileContent")))
         assert "<score-partwise" in driver.find_element(By.ID, "fileContent").text
+    finally:
+        close_driver(driver)
+
+
+def test_musicxml_zip_import_reports_valid_invalid_and_ignored_files(tmp_path):
+    score = Path(__file__).resolve().parents[1] / "musicxml_examples" / "bach_minuet_g_major.musicxml"
+    valid_name = f"selenium-{uuid4().hex}.musicxml"
+    archive_path = tmp_path / "scores.zip"
+    with ZipFile(archive_path, "w") as archive:
+        archive.write(score, valid_name)
+        archive.writestr("invalid.musicxml", "<invalid/>")
+        archive.writestr("notes.txt", "Example notes")
+
+    driver = initialize_driver()
+    try:
+        host = get_host_for_selenium_testing()
+        wait = WebDriverWait(driver, 15)
+        driver.get(f"{host}/login")
+        driver.find_element(By.NAME, "email").send_keys("user1@example.com")
+        driver.find_element(By.NAME, "password").send_keys("1234")
+        driver.find_element(By.ID, "submit").click()
+        wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, 'a[href="/logout"]')))
+
+        driver.get(f"{host}/musicxml/upload")
+        driver.find_element(By.ID, "import_zip_file").send_keys(str(archive_path))
+        driver.find_element(By.ID, "import_zip_button").send_keys(Keys.ENTER)
+        report = wait.until(EC.visibility_of_element_located((By.ID, "import_report")))
+        entry = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#file-list > li")))
+        try:
+            assert report.find_element(By.CSS_SELECTOR, ".text-success + ul").text == valid_name
+            rejected = report.find_element(By.CSS_SELECTOR, ".text-danger + ul").text
+            assert "invalid.musicxml:" in rejected
+            assert "Unsupported root element" in rejected
+            report.find_element(By.TAG_NAME, "summary").send_keys(Keys.ENTER)
+            assert "notes.txt" in report.find_element(By.TAG_NAME, "details").text
+            assert entry.find_element(By.TAG_NAME, "h4").text == valid_name
+        finally:
+            entry.find_element(By.CSS_SELECTOR, ".remove-button").send_keys(Keys.ENTER)
+            wait.until(EC.staleness_of(entry))
     finally:
         close_driver(driver)
 

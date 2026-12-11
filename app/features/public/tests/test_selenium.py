@@ -8,26 +8,22 @@ seeded development database rather than the test database. Run with::
 """
 
 import re
+from urllib.parse import urlparse
 
 import pytest
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
+from tests.seeded_datasets import BEETHOVEN_TITLE, SEEDED_DATASETS, UVL_DATASETS
 from tests.selenium_support import close_driver, get_host_for_selenium_testing, initialize_driver
 
 pytestmark = pytest.mark.e2e
 
 # Seeded development data. The landing page counters are derived from it.
-SEEDED_DATASET_TITLES = {
-    "Sample dataset 1",
-    "Sample dataset 2",
-    "Sample dataset 3",
-    "Sample dataset 4",
-}
-SEEDED_DATASET_COUNT = 4
+SEEDED_DATASET_COUNT = len(SEEDED_DATASETS)
 SEEDED_FEATURE_MODEL_COUNT = 12
-LATEST_DATASETS_SHOWN = 5
+LATEST_DATASET_TITLES = [*reversed(UVL_DATASETS), BEETHOVEN_TITLE]
 
 # The statistics card carries no id, so anchor on its heading instead of on a
 # deep CSS path.
@@ -113,14 +109,11 @@ def test_landing_page_lists_the_latest_datasets_with_links_to_their_doi():
         links = driver.find_elements(*DATASET_CARD_LINKS)
 
         # The landing page shows the newest datasets, capped at five.
-        expected_cards = min(read_statistic(driver, "datasets"), LATEST_DATASETS_SHOWN)
-        assert len(links) == expected_cards
-
-        titles = {link.text.strip() for link in links}
-        assert titles == SEEDED_DATASET_TITLES
+        assert [link.text.strip() for link in links] == LATEST_DATASET_TITLES
 
         for link in links:
-            assert re.search(r"/doi/10\.\d+/\S+$", link.get_attribute("href"))
+            doi = SEEDED_DATASETS[link.text.strip()]
+            assert urlparse(link.get_attribute("href")).path.rstrip("/") == f"/doi/{doi}"
     finally:
         close_driver(driver)
 

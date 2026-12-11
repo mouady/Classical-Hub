@@ -156,6 +156,6 @@ def test_dataset_page_labels_the_zenodo_record_row():
         )
         row = link.find_element(By.XPATH, "ancestor::div[contains(@class, 'row')][1]")
 
-        assert "Zenodo record" in row.text
+        assert "zenodo record" in row.text.casefold()
     finally:
         close_driver(driver)

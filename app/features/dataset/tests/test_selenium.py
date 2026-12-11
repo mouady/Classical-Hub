@@ -16,18 +16,12 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
+from tests.seeded_datasets import DATASETS_BY_OWNER, SEEDED_DATASETS
 from tests.selenium_support import close_driver, get_host_for_selenium_testing, initialize_driver
 
 pytestmark = pytest.mark.e2e
 
 PASSWORD = "1234"
-
-# Seeded development data: each user owns two synchronized datasets.
-DATASETS_BY_OWNER = {
-    "user1@example.com": {"Sample dataset 1", "Sample dataset 3"},
-    "user2@example.com": {"Sample dataset 2", "Sample dataset 4"},
-}
-ALL_SEEDED_TITLES = set().union(*DATASETS_BY_OWNER.values())
 
 # "Sample dataset 1" and the three UVL files seeded under it.
 SAMPLE_DOI = "10.1234/dataset1"
@@ -78,8 +72,9 @@ def test_dataset_list_shows_only_the_datasets_owned_by_the_logged_in_user(email)
         rows = driver.find_elements(By.CSS_SELECTOR, "table.table tbody tr")
         titles = {row.find_element(By.CSS_SELECTOR, "td a").text.strip() for row in rows}
 
-        assert titles == DATASETS_BY_OWNER[email]
-        assert not (titles & (ALL_SEEDED_TITLES - DATASETS_BY_OWNER[email]))
+        expected = set(DATASETS_BY_OWNER[email])
+        assert titles == expected
+        assert not (titles & (SEEDED_DATASETS.keys() - expected))
     finally:
         close_driver(driver)
 
